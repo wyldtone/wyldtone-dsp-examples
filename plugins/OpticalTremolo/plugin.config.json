@@ -9,5 +9,16 @@
       "../wyldtone_fx_common/FxShell.cpp"
     ]
   },
-  "category": "Modulation"
+  "category": "Modulation",
+  "description": "Stereo modulation effect with optical, bias, split-band harmonic tremolo and panning modes. Shape the pulse using waveform, rate, depth and stereo phase controls.",
+  "license": {
+    "expression": "Apache-2.0",
+    "notices": [
+      {
+        "component": "Wyldtone DSP Examples",
+        "spdx": "Apache-2.0",
+        "path": "licenses/Apache-2.0.txt"
+      }
+    ]
+  }
 }
