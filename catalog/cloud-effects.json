@@ -1,0 +1,46 @@
+{
+  "format_version": 1,
+  "description": "Independently installable Wyldtone DSP effects prepared for Cloud Beta, excluding bundled Essentials and legacy octaver variants.",
+  "plugins": [
+    {
+      "directory": "AnalogOctaver",
+      "id": "com.wyldtone.fx.classic-analog-octaver",
+      "name": "Classic Analog Octaver"
+    },
+    {
+      "directory": "ClassicPhaser",
+      "id": "com.wyldtone.fx.classic-multi-stage-phaser",
+      "name": "Classic Multi-Stage Phaser"
+    },
+    {
+      "directory": "EnvelopeWah",
+      "id": "com.wyldtone.fx.expressive-envelope-wah",
+      "name": "Expressive Envelope Wah"
+    },
+    {
+      "directory": "OpticalTremolo",
+      "id": "com.wyldtone.fx.optical-harmonic-tremolo",
+      "name": "Optical / Harmonic Tremolo"
+    },
+    {
+      "directory": "SmoothExpander",
+      "id": "com.wyldtone.fx.smooth-expander",
+      "name": "Smooth Downward Expander"
+    },
+    {
+      "directory": "StereoFlanger",
+      "id": "com.wyldtone.fx.stereo-jet-flanger",
+      "name": "Stereo Jet Flanger"
+    },
+    {
+      "directory": "StudioEQ",
+      "id": "com.wyldtone.fx.studio-eq",
+      "name": "Studio EQ"
+    },
+    {
+      "directory": "VolumeSwell",
+      "id": "com.wyldtone.fx.volume-auto-swell",
+      "name": "Volume Pedal / Auto Swell"
+    }
+  ]
+}
