@@ -9,5 +9,16 @@
       "../wyldtone_fx_common/FxShell.cpp"
     ]
   },
-  "category": "Pitch"
+  "category": "Pitch",
+  "description": "Analog-style monophonic octave effect with one- and two-octave sub voices, an upper octave voice, adjustable tone, drive and level tracking. Best suited to single-note bass and guitar lines.",
+  "license": {
+    "expression": "Apache-2.0",
+    "notices": [
+      {
+        "component": "Wyldtone DSP Examples",
+        "spdx": "Apache-2.0",
+        "path": "licenses/Apache-2.0.txt"
+      }
+    ]
+  }
 }
