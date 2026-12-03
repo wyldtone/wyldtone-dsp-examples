@@ -4,7 +4,7 @@ namespace {
 float sr=48000;Biquad lo[2],mid[2],hi[2];float last[5]={10000,10000,10000,10000,10000};
 constexpr ParameterSpec P[]={{"low","Low","dB",-15,15,0,0.1f},{"mid","Mid","dB",-15,15,0,0.1f},{"mid_frequency","Mid frequency","Hz",200,3200,850,1},{"high","High","dB",-15,15,0,0.1f},{"level","Level","dB",-18,12,0,0.1f}};
 }
-extern "C" const char* wyldfx_name(){return "Studio 3-Band EQ";}
+extern "C" const char* wyldfx_name(){return "Studio EQ";}
 extern "C" const ParameterSpec* wyldfx_parameters(){return P;}
 extern "C" int32_t wyldfx_parameter_count(){return 5;}
 extern "C" void wyldfx_prepare(int32_t rate,int32_t,int32_t){sr=rate;for(int c=0;c<2;++c){lo[c].reset();mid[c].reset();hi[c].reset();}for(float &v:last)v=10000;}

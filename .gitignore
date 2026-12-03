@@ -10,3 +10,6 @@
 *.dylib
 .cache/
 .DS_Store
+
+# ZIP bundles and staging folders for Cloud publication
+artifacts/

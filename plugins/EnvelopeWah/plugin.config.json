@@ -9,5 +9,16 @@
       "../wyldtone_fx_common/FxShell.cpp"
     ]
   },
-  "category": "Modulation"
+  "category": "Modulation",
+  "description": "Expressive wah filter controlled by playing dynamics, an LFO or a manual sweep. Choose low-pass, band-pass or high-pass filtering with adjustable resonance and envelope response.",
+  "license": {
+    "expression": "Apache-2.0",
+    "notices": [
+      {
+        "component": "Wyldtone DSP Examples",
+        "spdx": "Apache-2.0",
+        "path": "licenses/Apache-2.0.txt"
+      }
+    ]
+  }
 }
