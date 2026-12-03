@@ -1,0 +1,30 @@
+name: Cloud effect catalog metadata
+
+on:
+  pull_request:
+    paths:
+      - "catalog/**"
+      - "plugins/**/plugin.config.json"
+      - "plugins/**/licenses/**"
+      - "scripts/check_cloud_release.py"
+      - ".github/workflows/cloud-release-check.yml"
+  push:
+    branches: [main]
+    paths:
+      - "catalog/**"
+      - "plugins/**/plugin.config.json"
+      - "plugins/**/licenses/**"
+      - "scripts/check_cloud_release.py"
+      - ".github/workflows/cloud-release-check.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify-cloud-candidates:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate curated Cloud release sources and embedded Apache notices
+        run: python3 scripts/check_cloud_release.py
