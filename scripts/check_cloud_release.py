@@ -6,6 +6,7 @@ Use --archive artifacts/Wyldtone-Extra-Effects.zip after the Windows build.
 """
 import argparse
 import hashlib
+import io
 import json
 from pathlib import Path
 from zipfile import ZipFile
@@ -91,10 +92,10 @@ def check_archive(archive_path, entries):
             payload = bundle.read(filename)
             digest = hashlib.sha256(payload).hexdigest()
             require(record["sha256"] == digest, f"{entry['id']}: SHA-256 mismatch")
-            with ZipFile(__import__("io").BytesIO(payload)) as wap:
+            with ZipFile(io.BytesIO(payload)) as wap:
                 manifest = json.loads(wap.read("manifest.json"))
                 wasm = wap.read("plugin.wasm", pwd=None)
-                require(wasm[:8] == b"\\x00asm\\x01\\x00\\x00\\x00",
+                require(wasm[:8] == bytes((0, 97, 115, 109, 1, 0, 0, 0)),
                         f"{entry['id']}: invalid WASM signature")
                 plugin = manifest.get("plugin") or {}
                 require(
