@@ -9,5 +9,16 @@
       "../wyldtone_fx_common/FxShell.cpp"
     ]
   },
-  "category": "Modulation"
+  "category": "Modulation",
+  "description": "Stereo flanger with smoothly interpolated short delays, adjustable feedback and tone, stereo phase offset, wet polarity and dry/wet mix.",
+  "license": {
+    "expression": "Apache-2.0",
+    "notices": [
+      {
+        "component": "Wyldtone DSP Examples",
+        "spdx": "Apache-2.0",
+        "path": "licenses/Apache-2.0.txt"
+      }
+    ]
+  }
 }
