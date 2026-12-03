@@ -49,7 +49,44 @@ Build and validate an effect, for example:
 ./wyldtone validate projects/StudioEQ/build/wyldtone/Studio-EQ.wap
 ```
 
-All 21 examples are built and validated against the public SDK by GitHub Actions on pull requests. Build and validate affected plugins locally before submitting changes. See `CONTRIBUTING.md` to submit changes.
+The Cloud release inventory and bundled license notices are checked on pull requests. The full 21-effect SDK build and runtime validation is available through the manual `DSP examples - SDK build and validation` GitHub Actions workflow. Build and validate affected plugins locally before publishing. See `CONTRIBUTING.md` to submit changes.
+
+## Additional effects for Wyldtone Cloud
+
+The first Cloud batch includes **eight independently installable plugins**
+not bundled with the Windows Installer. Their exact identities are listed in
+[`catalog/cloud-effects.json`](catalog/cloud-effects.json):
+
+- Classic Analog Octaver
+- Classic Multi-Stage Phaser
+- Expressive Envelope Wah
+- Optical / Harmonic Tremolo
+- Smooth Downward Expander
+- Stereo Jet Flanger
+- Studio EQ
+- Volume Pedal / Auto Swell
+
+The original `PolyOctaver` and lower-latency `PolyOctaverLive` variants
+are intentionally **not** included by default. The official Essentials
+already include Poly Octaver Studio. The 0xFX Amp Collection remains a
+separate third-party-licensing review.
+
+Each new Cloud WAP carries English catalog metadata and its complete Apache
+2.0 license text/attribution. Existing Plugin IDs remain unchanged, and
+generated binaries are not committed.
+
+On a Windows developer workstation with Rust and Emscripten already active:
+
+```powershell
+cd C:\danger\rust\wyldtone-dsp-examples
+git pull --ff-only
+.\scripts\build-cloud-effects.ps1
+python .\scripts\check_cloud_release.py --archive .\artifacts\Wyldtone-Extra-Effects.zip
+```
+
+Upload the ZIP through Django Admin's reviewed **WAP batch import**, then
+explicitly approve the staged plugins. See [Cloud publication
+instructions](docs/cloud-publishing.md).
 
 ## License
 
