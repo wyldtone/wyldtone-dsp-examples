@@ -10,5 +10,16 @@
       "plugin.cpp",
       "../wyldtone_fx_common/FxShell.cpp"
     ]
+  },
+  "description": "Stereo-linked downward expander that reduces low-level noise with a soft knee, adjustable threshold, ratio, attack, hold, release and maximum reduction.",
+  "license": {
+    "expression": "Apache-2.0",
+    "notices": [
+      {
+        "component": "Wyldtone DSP Examples",
+        "spdx": "Apache-2.0",
+        "path": "licenses/Apache-2.0.txt"
+      }
+    ]
   }
 }
