@@ -50,10 +50,10 @@ fix**: supply-voltage droop now follows the target voltage under signal load.
 Upstream compared envelope load to supply voltage, so Sag could remain
 inactive. `tests/native_amp_test.cpp` contains a sustained-signal A/B test.
 
-The SDK's C99 backend must compile the `.c` files with `emcc -std=c99`
-before the C++ link. The first user build succeeded but logged 31
-`-Wreorder-init-list` warnings because the C source was still treated as
-C++; rebuild with the latest SDK PR #13 code.
+The current SDK on `main` compiles the vendored `.c` files as C99
+using Emscripten `emcc` before linking the C++ WAP adapter. Use an
+up-to-date SDK checkout to ensure both C99/C++ compilation and license
+notice packaging are available.
 
 The Wyldtone adapter provides streaming FIR anti-aliasing with Off (1x),
 2x and 4x modes. Its two-stage 63-tap linear-phase half-band filters bracket
@@ -65,7 +65,7 @@ not every model benefits equally.
 4x introduces 46 samples of linear-phase group delay. Older WAP hosts without the new optional latency ABI cannot compensate this plugin. Parallel
 dry/wet or split/mix processing may produce comb filtering when oversampling
 is enabled. New SDK/Host latency exports allow automatic parallel-path compensation.
-Until those SDK/Audio Engine changes are merged and deployed, leave
+On older Wyldtone hosts without latency compensation, leave
 oversampling Off for phase-critical parallel routing. Switching quality uses
 a short crossfade but can still change path alignment.
 
@@ -81,12 +81,40 @@ not included: chain Wyldtone's existing **IR Loader** after the Amp.
 ## Build & test
 
 This example uses the public SDK's **C/C++ builder**; it does not need JUCE.
-The SDK branch `feat/wap-license-metadata-notices` adds two required
-capabilities: mixed C99/C++ compilation through Emscripten, and license
-notice packaging.
+The current public SDK `main` includes the required mixed C99/C++ compilation
+through Emscripten and license notice packaging.
 
-From the sibling `wyldtone-plugin-sdk` repo, mount the examples project
-to `/workspace/projects` using `compose.override.yaml`:
+### Native Windows build for Wyldtone Cloud
+
+With updated sibling checkouts of `wyldtone-dsp-examples` and
+`wyldtone-plugin-sdk` and an activated Rust/MSVC/Emscripten environment:
+
+```powershell
+cd C:\danger\rust\wyldtone-plugin-sdk
+git pull --ff-only
+
+cd C:\danger\rust\wyldtone-dsp-examples
+git pull --ff-only
+powershell -ExecutionPolicy Bypass -File .\scripts\build-cloud-amp.ps1
+```
+
+The script compiles and validates **Amp Collection v0.1.0**, verifies the
+MIT and Apache-2.0 license texts **byte-for-byte inside the WAP**, checks
+the WAP manifest and prints a SHA-256 digest. It creates
+`artifacts/Amp-Collection.wap`.
+
+Upload that file via **Django Admin -> Library -> Plugin Versions ->
+WAP hochladen**. Review the resulting draft Plugin/Version, then explicitly
+approve the version and the plugin. The plugin stays independent of
+Wyldtone Essentials and appears as **one Cloud effect containing 12 amp
+models**, not 12 separate catalog entries. There is no need to change the
+plugin ID, increment the version or rebuild the Wyldtone Installer.
+
+### Linux/Docker SDK build
+
+For CI or Linux development, mount the examples project from the
+sibling `wyldtone-plugin-sdk` repo to `/workspace/projects` using
+`compose.override.yaml`:
 
 ```yaml
 services:
