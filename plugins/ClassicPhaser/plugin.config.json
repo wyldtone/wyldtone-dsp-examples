@@ -9,5 +9,16 @@
       "../wyldtone_fx_common/FxShell.cpp"
     ]
   },
-  "category": "Modulation"
+  "category": "Modulation",
+  "description": "Classic stereo phaser with selectable 4, 6, 8 or 12 stages, adjustable sweep rate and depth, resonance, stereo phase and dry/wet mix.",
+  "license": {
+    "expression": "Apache-2.0",
+    "notices": [
+      {
+        "component": "Wyldtone DSP Examples",
+        "spdx": "Apache-2.0",
+        "path": "licenses/Apache-2.0.txt"
+      }
+    ]
+  }
 }
