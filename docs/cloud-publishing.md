@@ -13,7 +13,7 @@ This first release contains eight individually installable plugins that are **no
 | Studio EQ | 0.1.0 | EQ / Filter |
 | Volume Pedal / Auto Swell | 0.2.0 | Utility |
 
-The original Polyphonic Octaver and Poly Octaver Live are deliberately held back; the Installer already includes Poly Octaver Studio. The third-party 0xFX Amp Collection needs a separate review.
+The original Polyphonic Octaver and Poly Octaver Live are deliberately held back; the Installer already includes Poly Octaver Studio. The 0xFX Amp Collection is handled separately, with explicit MIT/Apache-2.0 license verification and one-by-one WAP publication. See `plugins/0xFXAmpCollection/README.md`.
 
 Every selected WAP carries English description metadata and the full Apache-2.0 license text with attribution. Plugin identities and parameter IDs are unchanged. Generated binaries must never be committed.
 
@@ -57,10 +57,14 @@ No new Cloud database migration is needed.
 
 The original single-WAP upload route remains supported. A duplicate upload of this identical ZIP reuses already-staged versions; a conflicting or malformed archive aborts the entire import.
 
+## Amp Collection (separate WAP, separate review)
+
+The 0xFX-powered Amp Collection is one plugin with 12 amp-model choices. It is not part of the Essentials pack or this eight-effect ZIP. Its third-party upstream MIT license and Wyldtone adapter Apache-2.0 license are explicitly embedded in the binary. Follow `plugins/0xFXAmpCollection/README.md` to build `artifacts/Amp-Collection.wap`, verify both notices, upload it individually under Django Admin -> Plugin versions -> WAP hochladen, and approve the new draft Plugin and PluginVersion. No additional ZIP or database migration is needed.
+
 ## Smoke checks
 
 - The Essentials pack remains at 14 and is not modified.
 - All eight additional plugins show correct versions, descriptions and categories.
 - Browser WAP download still requires login; in Wyldtone, installing a plugin hot-reloads it into the plugin library.
 - The plugin detail displays the included Apache-2.0 license notice.
-- No older Poly Octaver variants or 0xFX Amp Collection are accidentally published.
+- The ZIP contains neither older Poly Octaver variants nor 0xFX Amp Collection; publish the Amp separately.

@@ -68,8 +68,9 @@ not bundled with the Windows Installer. Their exact identities are listed in
 
 The original `PolyOctaver` and lower-latency `PolyOctaverLive` variants
 are intentionally **not** included by default. The official Essentials
-already include Poly Octaver Studio. The 0xFX Amp Collection remains a
-separate third-party-licensing review.
+already include Poly Octaver Studio. The 0xFX Amp Collection is built and reviewed separately, with the original
+0xFX MIT notice and Wyldtone Apache-2.0 notice embedded verbatim.
+See [Amp Collection Cloud publication](plugins/0xFXAmpCollection/README.md#native-windows-build-for-wyldtone-cloud).
 
 Each new Cloud WAP carries English catalog metadata and its complete Apache
 2.0 license text/attribution. Existing Plugin IDs remain unchanged, and

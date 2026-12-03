@@ -3,7 +3,7 @@ name: Amp Collection - native DSP regression
 on:
   push:
     branches:
-      - "feat/0xfx-amp-collection"
+      - main
     paths:
       - "plugins/0xFXAmpCollection/**"
       - ".github/workflows/amp-collection-regression.yml"
