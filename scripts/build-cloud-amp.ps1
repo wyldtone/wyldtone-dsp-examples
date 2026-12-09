@@ -45,7 +45,7 @@ $config = Get-Content -LiteralPath $configPath -Raw -Encoding UTF8 | ConvertFrom
 if ($config.id -cne "com.wyldtone.0xfx.amp-collection" -or
     $config.name -cne "Amp Collection" -or
     $config.manufacturer -cne "Wyldtone" -or
-    $config.version -cne "0.1.0" -or
+    $config.version -cne "0.2.0" -or
     $config.category -cne "Amp" -or
     [string]::IsNullOrWhiteSpace($config.description) -or
     $config.description -notmatch "Dan Michael" -or

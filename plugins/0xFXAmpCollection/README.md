@@ -39,7 +39,7 @@ Old presets default to **Off (1x)**, so they keep their previous tone and timing
 
 
 **Model-specific parameters:** Cut affects Essex Chime, Tone affects Citrus
-Terror and Feedback affects Eclipse Drone. These are exposed on all models
+Terror and Feedback affects Eclipse Drone. Essex Chime now has independently voiced bass/mid/treble shelves and a separate Cut. Citrus Terror uses complementary tilt shelves and independent Presence. These are exposed on all models
 because WAP parameter schemas are static. `Bright` is deliberately omitted:
 the original 0xFX `amp.c` declares that parameter but does not implement
 any processing behavior for it. Other model-dependent parameters may also
@@ -69,12 +69,37 @@ On older Wyldtone hosts without latency compensation, leave
 oversampling Off for phase-critical parallel routing. Switching quality uses
 a short crossfade but can still change path alignment.
 
-The vendor 3rd-order TMB tone-stack filter now uses double-precision
-coefficients and states: at high processing rates, single precision could
-shift slow filter poles outside the unit circle, resulting in audible
-low-frequency drift and DC offsets. All six sample rates 44.1/48/88.2/96/
-176.4/192 kHz and all three quality levels are covered by native regression
-tests; WASM/host listening and real-time performance testing are still needed.
+## DSP revision 0.2.0 — listening candidate
+
+The passive Fender/Marshall TMB circuit now follows the topology in
+Yeh & Smith, [Discretization of the '59 Fender Bassman Tone Stack](https://www.dafx.de/paper-archive/2006/papers/p_001.pdf),
+DAFx 2006, Fig. 1. Wyldtone independently derives the capacitor-state
+equations and discretizes them with trapezoidal integration. The 3x3 solve
+runs at control rate, preserving capacitor states while controls move.
+The bass pot has an audio taper (10% resistance at noon). This replaces the
+previous incorrect low-pass-like transfer function. Double-precision
+biquads are used for the remaining shelves and filters.
+
+All models use individually voiced input/interstage coupling and bandwidth
+filters. British Crunch/Tweed Blues use genuinely asymmetric soft
+saturation, the former hard-clipping models use smooth biased saturation,
+and Master drives a nonlinear power stage with dynamic compression/sag.
+Volume is post-power trim. Continuous controls are smoothed over 12 ms;
+filter coefficients update at 0.5 ms intervals when moving.
+
+This is still a reduced algorithmic model, not a measured replica or NAM
+capture. The voicings and gain staging are listening candidates, especially
+Fullerton Clean, British Crunch and Meridian High Gain. They are NOT approved
+factory sounds yet. Native tests cover stability and circuit response, not
+perceived quality or real-time WASM CPU. Compare at matched output loudness
+with the same external cabinet IR. Try 4x oversampling for high gain, 2x for
+lower CPU, and verify device headroom before adopting either.
+
+The stable plugin ID and parameter IDs/indexes remain unchanged, but version
+0.2.0 deliberately changes the sound. Do not silently substitute it for
+0.1.0 in exact-version presets or publish it as an Essentials update until
+listening and performance acceptance. Existing 1x default is retained.
+
 Cabinet IR loading, mic simulation and post-amp effects are intentionally
 not included: chain Wyldtone's existing **IR Loader** after the Amp.
 
@@ -98,7 +123,7 @@ git pull --ff-only
 powershell -ExecutionPolicy Bypass -File .\scripts\build-cloud-amp.ps1
 ```
 
-The script compiles and validates **Amp Collection v0.1.0**, verifies the
+The script compiles and validates **Amp Collection v0.2.0**, verifies the
 MIT and Apache-2.0 license texts **byte-for-byte inside the WAP**, checks
 the WAP manifest and prints a SHA-256 digest. It creates
 `artifacts/Amp-Collection.wap`.
@@ -107,8 +132,7 @@ Upload that file via **Django Admin -> Library -> Plugin Versions ->
 WAP hochladen**. Review the resulting draft Plugin/Version, then explicitly
 approve the version and the plugin. The plugin stays independent of
 Wyldtone Essentials and appears as **one Cloud effect containing 12 amp
-models**, not 12 separate catalog entries. There is no need to change the
-plugin ID, increment the version or rebuild the Wyldtone Installer.
+models**, not 12 separate catalog entries. Do not include it in the Wyldtone Installer until listening acceptance.
 
 ### Linux/Docker SDK build
 

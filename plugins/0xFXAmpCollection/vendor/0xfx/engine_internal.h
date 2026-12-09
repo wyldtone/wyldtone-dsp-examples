@@ -49,30 +49,35 @@ typedef enum {
 } fx_amp_param_t;
 
 typedef struct {
-    float b0,b1,b2,a1,a2;
-    float z1,z2;
+    double b0,b1,b2,a1,a2;
+    double z1,z2;
 } fx_biquad_t;
 
 #define AMP_MAX_PREAMP_STAGES 4
 #define AMP_TONE_BANDS 3
 
 typedef struct {
-    // Double precision prevents unstable near-unit-circle poles at high rates.
-    double b0,b1,b2,b3;
-    double a1,a2,a3;
-    double z1,z2,z3;
+    // Trapezoidal physical capacitor states and precomputed 3x3 solve.
+    double transition[3][3], input[3];
+    double output_state[3], output_input;
+    double z[3];
 } fx_tone_stack_3rd_t;
 
 typedef struct {
     fx_amp_type_t type;
     float params[FX_AMP_PARAM_COUNT];
     float dc_block_z1[AMP_MAX_PREAMP_STAGES];
+    float coupling_state[AMP_MAX_PREAMP_STAGES], stage_lp_state[AMP_MAX_PREAMP_STAGES];
+    float coupling_alpha[AMP_MAX_PREAMP_STAGES], stage_lp_alpha[AMP_MAX_PREAMP_STAGES];
+    float power_dc_state, power_lp_state, power_lp_alpha, dc_alpha, voicing_sr;
+    float smooth_params[FX_AMP_PARAM_COUNT];
+    int tone_countdown;
     int num_stages;
     fx_tone_stack_3rd_t tone_stack;
-    fx_biquad_t tone_simple;
+    fx_biquad_t tone_simple, tone_low, tone_mid, tone_high;
     fx_biquad_t presence_filter;
     float tone_sr;
-    float tone_cache[4];
+    float tone_cache[6];
     float power_envelope;
     float sag_voltage;
     float feedback_z1;
@@ -80,6 +85,9 @@ typedef struct {
 
 void fx_amp_init(fx_amp_state_t* amp, fx_amp_type_t type);
 void fx_amp_process(fx_amp_state_t* amp, float* buf, int n, float sr);
+#ifdef WYLDTONE_NATIVE_TEST
+float fx_amp_test_tone_sample(fx_amp_state_t* amp, float in);
+#endif
 int fx_amp_get_param_count(fx_amp_type_t type);
 const char* fx_amp_get_param_name(fx_amp_type_t type, fx_amp_param_t param);
 const char* fx_amp_get_type_name(fx_amp_type_t type);
@@ -91,12 +99,12 @@ void fx_biquad_highpass(fx_biquad_t* bq, float freq, float q, float sr);
 void fx_biquad_lowpass(fx_biquad_t* bq, float freq, float q, float sr);
 
 static inline float fx_biquad_process(fx_biquad_t* bq, float in) {
-    float out = bq->b0 * in + bq->z1;
+    double out = bq->b0 * in + bq->z1;
     bq->z1 = bq->b1 * in - bq->a1 * out + bq->z2;
     bq->z2 = bq->b2 * in - bq->a2 * out;
     if (bq->z1 > -1e-15f && bq->z1 < 1e-15f) bq->z1 = 0.0f;
     if (bq->z2 > -1e-15f && bq->z2 < 1e-15f) bq->z2 = 0.0f;
-    return out;
+    return (float)out;
 }
 
 #ifdef __cplusplus
