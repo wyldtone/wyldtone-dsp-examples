@@ -74,6 +74,7 @@ typedef enum {
     TONE_STACK_MARSHALL_TMB,     /* Marshall-style passive TMB R/C network */
     TONE_STACK_VOX_CUT,          /* Vox-style treble cut control */
     TONE_STACK_TILT,             /* Single-knob tilt EQ */
+    TONE_STACK_BASS_ACTIVE,      /* Dedicated bass EQ and split-band preamp */
 } tone_stack_topology_t;
 
 /* Component values for the classic passive TMB network, see
@@ -327,6 +328,22 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
         .presence_freq = 4500.0f,
         .power_threshold = 0.70f,
     },
+    /* Original Wyldtone bass voicings; not measured commercial amp clones. */
+    [FX_AMP_HERITAGE_300] = {
+        .tone_topology = TONE_STACK_BASS_ACTIVE,
+        .presence_freq = 3200.0f,
+        .power_threshold = 0.85f,
+    },
+    [FX_AMP_SOLID_800] = {
+        .tone_topology = TONE_STACK_BASS_ACTIVE,
+        .presence_freq = 4200.0f,
+        .power_threshold = 1.85f,
+    },
+    [FX_AMP_NORDIC_DRIVE] = {
+        .tone_topology = TONE_STACK_BASS_ACTIVE,
+        .presence_freq = 3500.0f,
+        .power_threshold = 1.35f,
+    },
 };
 
 /* Wyldtone voicings are starting points for listening/tuning, not measured
@@ -351,7 +368,42 @@ static const amp_voicing_t voicing[FX_AMP_COUNT] = {
     [FX_AMP_SOLAR_MONOLITH] = { 16,  14, 12000, 0.85f, 14500 },
     [FX_AMP_ECLIPSE_DRONE]  = { 14,  12,  9000, 1.10f, 11000 },
     [FX_AMP_EMERALD_DELUXE] = { 34,  35, 10500, 1.00f, 13500 },
+    [FX_AMP_HERITAGE_300]   = { 7,    7,  9000, 1.00f, 12000 },
+    [FX_AMP_SOLID_800]      = { 5,    5, 16000, 1.00f, 18000 },
+    [FX_AMP_NORDIC_DRIVE]   = { 7,    7, 10000, 1.00f, 14000 },
 };
+
+/* Bass amp EQ / drive voicing. These are musically inspired starting
+ * points, not circuit-identical SVT/GK/Darkglass emulations. Crossover
+ * and drive range are intentionally model-specific. */
+typedef struct {
+    float split_hz, dirty_lp_hz;
+    float bass_hz, mid_hz, mid_q, treble_hz;
+    float drive_range, blend_min, blend_range;
+    float power_headroom, sag_scale, power_gain;
+} bass_voicing_t;
+
+static const bass_voicing_t bass_voicings[3] = {
+    /* Heritage: warm upper harmonics, low-mid authority, softer power stage. */
+    { 90,  6500,  80,  450, 0.85f, 3500,  6.0f, 0.10f, 0.85f, 0.90f, 0.85f, 1.65f },
+    /* Solid: neutral low end, fast response, generous solid-state headroom. */
+    { 110, 12500,  70,  800, 0.90f, 5000,  2.0f, 0.00f, 0.45f, 2.80f, 0.12f, 1.70f },
+    /* Nordic: high-band dirt on a complementary, un-clipped low-band path. */
+    { 180,  7800,  90, 1000, 0.85f, 4200, 18.0f, 0.10f, 0.90f, 2.20f, 0.20f, 1.55f },
+};
+
+static bool is_bass_amp(fx_amp_type_t type) {
+    return type >= FX_AMP_HERITAGE_300 && type <= FX_AMP_NORDIC_DRIVE;
+}
+static const bass_voicing_t *bass_voice(fx_amp_type_t type) {
+    return &bass_voicings[type - FX_AMP_HERITAGE_300];
+}
+
+/* Smooth solid-state current limiting with substantially more headroom
+ * than the tube-inspired voicing. Unit slope around zero. */
+static inline float bass_solid_shape(float x) {
+    return x / sqrtf(1.0f + x * x);
+}
 
 static void update_voicing(fx_amp_state_t *amp, float sr) {
     const amp_voicing_t *v = &voicing[amp->type];
@@ -362,6 +414,13 @@ static void update_voicing(fx_amp_state_t *amp, float sr) {
     }
     amp->dc_alpha = pole_alpha(8.0f, sr);
     amp->power_lp_alpha = pole_alpha(v->power_lp, sr);
+    if (is_bass_amp(amp->type)) {
+        const bass_voicing_t *b = bass_voice(amp->type);
+        amp->bass_input_alpha = pole_alpha(v->input_hp, sr);
+        amp->bass_split_alpha = pole_alpha(b->split_hz, sr);
+        amp->bass_dirty_alpha = pole_alpha(b->dirty_lp_hz, sr);
+        amp->dc_alpha = pole_alpha(4.0f, sr);
+    }
     amp->voicing_sr = sr;
 }
 
@@ -487,6 +546,13 @@ static void amp_update_tone_stack(fx_amp_state_t *amp, float sr) {
             fx_biquad_highshelf(&amp->tone_high, 2400.0f, (treble - 0.5f) * 18.0f, sr);
             fx_biquad_lowpass(&amp->tone_simple, 1200.0f * powf(15.0f, 1.0f - cut), 0.707f, sr);
             break;
+        case TONE_STACK_BASS_ACTIVE: {
+            const bass_voicing_t *v = bass_voice(amp->type);
+            fx_biquad_lowshelf(&amp->tone_low, v->bass_hz, (bass - 0.5f) * 24.0f, sr);
+            fx_biquad_peak(&amp->tone_mid, v->mid_hz, (mid - 0.5f) * 24.0f, v->mid_q, sr);
+            fx_biquad_highshelf(&amp->tone_high, v->treble_hz, (treble - 0.5f) * 24.0f, sr);
+            break;
+        }
         case TONE_STACK_TILT: {
             /* Complementary shelves: real bass/treble seesaw, not a
              * single high shelf mislabeled as tilt. */
@@ -542,6 +608,77 @@ void fx_amp_init(fx_amp_state_t *amp, fx_amp_type_t type) {
     amp->power_envelope = 0.0f;
 }
 
+/* ── Dedicated bass DSP ────────────────────────────────────────── */
+
+/* The complementary split is deliberately formed as high = input - low.
+ * At unity wet gain the paths reconstruct without crossover combing or a
+ * delay mismatch. Only the upper band enters the preamp waveshaper.
+ * The final bass EQ and power stage act on the reunited signal; extreme
+ * Master/Bass settings can still saturate the low end, as intended.
+ * Gain is not a hidden low-end level control. */
+static inline float process_bass_sample(fx_amp_state_t *amp, float in,
+        float power_attack, float power_release, float sag_attack, float sag_release) {
+    const bass_voicing_t *v = bass_voice(amp->type);
+    const float *p = amp->smooth_params;
+    const float gain = p[FX_AMP_PARAM_GAIN];
+    const float master = p[FX_AMP_PARAM_MASTER];
+    const float volume = p[FX_AMP_PARAM_VOLUME];
+    float x = onepole_hp(in, &amp->bass_input_state, amp->bass_input_alpha);
+    const float low = onepole_lp(x, &amp->bass_split_state, amp->bass_split_alpha);
+    const float high = x - low;
+    const float drive = 1.0f + v->drive_range * gain * gain;
+    float dirty = high * drive;
+    switch (amp->type) {
+        case FX_AMP_HERITAGE_300:
+            dirty = waveshape_asym(dirty);
+            break;
+        case FX_AMP_SOLID_800:
+            dirty = bass_solid_shape(dirty);
+            break;
+        case FX_AMP_NORDIC_DRIVE:
+            dirty = waveshape_high_gain(dirty);
+            break;
+        default: break;
+    }
+    // Partial makeup: more gain produces more harmonics, without an
+    // unbounded output jump. Remove signal-dependent DC from dirty only.
+    dirty /= sqrtf(drive);
+    dirty = onepole_hp(dirty, &amp->bass_dirty_dc, amp->dc_alpha);
+    dirty = onepole_lp(dirty, &amp->bass_dirty_lp, amp->bass_dirty_alpha);
+    const float blend = v->blend_min + v->blend_range * gain;
+    x = low + high + blend * (dirty - high);
+
+    x = fx_biquad_process(&amp->tone_low, x);
+    x = fx_biquad_process(&amp->tone_mid, x);
+    x = fx_biquad_process(&amp->tone_high, x);
+    x = fx_biquad_process(&amp->presence_filter, x);
+
+    // Bass power stages deliberately have different headroom and sag.
+    // Solid and Nordic remain clean at ordinary DI levels; Heritage has
+    // a softer knee and noticeable supply compression when pushed.
+    x *= v->power_gain * master * (0.75f + master);
+    const float abs_x = fabsf(x);
+    const float env_coeff = abs_x > amp->power_envelope ? power_attack : power_release;
+    amp->power_envelope = env_coeff * amp->power_envelope + (1.0f - env_coeff) * abs_x;
+    const float threshold = amp_configs[amp->type].power_threshold;
+    if (amp->power_envelope > threshold)
+        x *= sqrtf(threshold / amp->power_envelope);
+    float target = 1.0f - fminf(amp->power_envelope, 1.5f) *
+        p[FX_AMP_PARAM_SAG] * v->sag_scale * 0.5f;
+    target = fminf(1.0f, fmaxf(0.3f, target));
+    const float sag_coeff = target < amp->sag_voltage ? sag_attack : sag_release;
+    amp->sag_voltage = sag_coeff * amp->sag_voltage + (1.0f - sag_coeff) * target;
+    x *= amp->sag_voltage;
+    if (amp->type == FX_AMP_HERITAGE_300) {
+        x = v->power_headroom * tanhf(x / v->power_headroom);
+    } else {
+        x = v->power_headroom * bass_solid_shape(x / v->power_headroom);
+    }
+    x = onepole_hp(x, &amp->power_dc_state, amp->dc_alpha);
+    x = onepole_lp(x, &amp->power_lp_state, amp->power_lp_alpha);
+    return isfinite(x) ? x * (2.0f * volume * volume) : 0.0f;
+}
+
 /* ── Process ──────────────────────────────────────────────────── */
 
 void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
@@ -564,6 +701,7 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
     const float sag_attack = expf(-1.0f / (0.010f * sr));
     const float sag_release = expf(-1.0f / (0.200f * sr));
     const float recovery = use_tmb ? 3.8f : 1.3f;
+    const bool bass_amp = is_bass_amp(amp->type);
 
     for (int i = 0; i < n; ++i) {
         /* Smooth at the actual processing rate, independent of host blocks.
@@ -577,6 +715,11 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
             amp->tone_countdown = control_interval;
         }
         --amp->tone_countdown;
+        if (bass_amp) {
+            buf[i] = process_bass_sample(amp, buf[i], power_attack, power_release,
+                                        sag_attack, sag_release);
+            continue;
+        }
         const float *p = amp->smooth_params;
         const float gain = p[FX_AMP_PARAM_GAIN];
         const float master = p[FX_AMP_PARAM_MASTER];
@@ -652,6 +795,9 @@ static const char *amp_type_names[FX_AMP_COUNT] = {
     "Solar Monolith",
     "Eclipse Drone",
     "Emerald Ratrod Deluxe",
+    "Heritage 300 (Bass)",
+    "Solid 800 (Bass)",
+    "Nordic Drive (Bass)",
 };
 
 static const char *amp_param_names[FX_AMP_PARAM_COUNT] = {
@@ -674,6 +820,9 @@ int fx_amp_get_param_count(fx_amp_type_t type) {
         case FX_AMP_SOLAR_MONOLITH:     return 6;
         case FX_AMP_ECLIPSE_DRONE:      return 6;
         case FX_AMP_EMERALD_DELUXE:     return 7;
+        case FX_AMP_HERITAGE_300:       return 8;
+        case FX_AMP_SOLID_800:          return 8;
+        case FX_AMP_NORDIC_DRIVE:       return 8;
         default: return 0;
     }
 }

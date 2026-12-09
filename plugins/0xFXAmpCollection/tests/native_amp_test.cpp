@@ -5,6 +5,8 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include "../vendor/0xfx/engine_internal.h"
+#include <cstring>
 
 extern "C" {
 void plugin_init(int32_t rate, int32_t channels, int32_t frames);
@@ -16,6 +18,7 @@ int32_t plugin_max_latency_samples();
 int32_t plugin_parameter_count();
 int32_t plugin_parameter_flags(int32_t index);
 float plugin_parameter_get(int32_t index);
+float plugin_parameter_max(int32_t index);
 void plugin_parameter_set(int32_t index, float value);
 int32_t plugin_parameter_choice(int32_t param, int32_t choice, int32_t dst, int32_t capacity);
 int32_t plugin_pending_events();
@@ -28,6 +31,10 @@ int main() {
     constexpr float pi = 3.14159265358979323846f;
     plugin_init(48000, channels, frames);
     assert(plugin_parameter_count() == 13);
+    assert(plugin_parameter_max(0) == FX_AMP_COUNT - 1);
+    assert(std::strcmp(fx_amp_get_type_name(FX_AMP_HERITAGE_300), "Heritage 300 (Bass)") == 0);
+    assert(std::strcmp(fx_amp_get_type_name(FX_AMP_SOLID_800), "Solid 800 (Bass)") == 0);
+    assert(std::strcmp(fx_amp_get_type_name(FX_AMP_NORDIC_DRIVE), "Nordic Drive (Bass)") == 0);
     assert(plugin_max_latency_samples() == 46);
     assert(plugin_latency_samples() == 0);
     assert(plugin_parameter_flags(12) == (1 | 8)); // Oversampling choice
@@ -36,9 +43,9 @@ int main() {
     assert(plugin_parameter_flags(1) == 1); // Gain/Automatable
     float* samples = wyldtone_amp_native_audio_buffer();
     float baseline = 0.0f;
-    for (int model = 0; model < 12; ++model) {
-        plugin_parameter_set(0, static_cast<float>(model) / 11.0f);
-        assert(std::abs(plugin_parameter_get(0) - model / 11.0f) < 1e-5f);
+    for (int model = 0; model < FX_AMP_COUNT; ++model) {
+        plugin_parameter_set(0, static_cast<float>(model) / float(FX_AMP_COUNT - 1));
+        assert(std::abs(plugin_parameter_get(0) - model / float(FX_AMP_COUNT - 1)) < 1e-5f);
         float level = 0.0f;
         for (int pass = 0; pass < 4; ++pass) {
             for (int f = 0; f < frames; ++f) {
@@ -97,10 +104,10 @@ int main() {
     // Stress-test the historically problematic rates and models using the
     // native DSP path and the actual WAP adapter at every oversampling mode.
     for (int rate : {44100, 48000, 88200, 96000, 176400, 192000}) {
-        for (int model = 0; model < 12; ++model) {
+        for (int model = 0; model < FX_AMP_COUNT; ++model) {
             for (int os = 0; os < 3; ++os) {
                 plugin_init(rate, channels, frames);
-                plugin_parameter_set(0, float(model) / 11.0f);
+                plugin_parameter_set(0, float(model) / float(FX_AMP_COUNT - 1));
                 plugin_parameter_set(1, 1.0f);
                 plugin_parameter_set(12, float(os) / 2.0f);
                 assert(plugin_latency_samples() == (os == 0 ? 0 : os == 1 ? 31 : 46));

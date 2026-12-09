@@ -17,7 +17,7 @@ constexpr int kMaxAudioFloats = 16384;
 constexpr int kChunkFrames = 512;
 constexpr int kFadeFrames = 128;
 constexpr int kModelCount = FX_AMP_COUNT;
-static_assert(kModelCount == 12, "Update choice labels if upstream models change");
+static_assert(kModelCount == 15, "Update choice labels if amp models change");
 
 struct Spec {
     const char* id;
@@ -240,9 +240,9 @@ int32_t plugin_parameter_label(int32_t index, int32_t dest, int32_t cap) {
     return validParam(index) ? copyText(kParameters[index].unit, dest, cap) : 0;
 }
 float plugin_parameter_min(int32_t /*index*/) { return 0.0f; }
-float plugin_parameter_max(int32_t index) { return index == 0 ? 11.0f : index == kOversamplingIndex ? 2.0f : 1.0f; }
+float plugin_parameter_max(int32_t index) { return index == 0 ? static_cast<float>(kModelCount - 1) : index == kOversamplingIndex ? 2.0f : 1.0f; }
 float plugin_parameter_default(int32_t index) {
-    return validParam(index) ? kParameters[index].initial * (index == 0 ? 11.0f : index == kOversamplingIndex ? 2.0f : 1.0f) : 0.0f;
+    return validParam(index) ? kParameters[index].initial * (index == 0 ? static_cast<float>(kModelCount - 1) : index == kOversamplingIndex ? 2.0f : 1.0f) : 0.0f;
 }
 float plugin_parameter_step(int32_t index) { return (index == 0 || index == kOversamplingIndex) ? 1.0f : 0.01f; }
 int32_t plugin_parameter_flags(int32_t index) {

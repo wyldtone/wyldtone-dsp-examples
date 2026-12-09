@@ -39,6 +39,49 @@ static double level(fx_amp_state_t& amp, float rate, float hz, float amplitude) 
     return std::sqrt(sum/count);
 }
 
+// Coherent one-second DFT of a test tone and its harmonics. No external
+// libraries or FFT windows; measure after state/envelope warm-up.
+struct BassMeasurement { double fundamental, thd; };
+static BassMeasurement bass_measure(fx_amp_type_t model, float rate, int hz,
+        float gain, float amplitude, float other = 0.0f, float bass = 0.5f,
+        float mid = 0.5f, float treble = 0.5f) {
+    fx_amp_state_t a;
+    fx_amp_init(&a, model);
+    a.params[FX_AMP_PARAM_GAIN] = gain;
+    a.params[FX_AMP_PARAM_MASTER] = 0.55f;
+    a.params[FX_AMP_PARAM_VOLUME] = 0.8f;
+    a.params[FX_AMP_PARAM_SAG] = 0.2f;
+    a.params[FX_AMP_PARAM_BASS] = bass;
+    a.params[FX_AMP_PARAM_MID] = mid;
+    a.params[FX_AMP_PARAM_TREBLE] = treble;
+    const int samples = int(rate);
+    constexpr int n = 127;
+    std::array<double, 8> re{}, im{};
+    for (int start = 0; start < 2*samples; start += n) {
+        float buf[n];
+        const int count = std::min(n, 2*samples-start);
+        for (int i=0;i<count;++i) {
+            const double t = double(start+i)/rate;
+            buf[i] = amplitude * std::sin(2*pi*hz*t) + other*std::sin(2*pi*719*t);
+        }
+        fx_amp_process(&a,buf,count,rate);
+        for (int i=0;i<count;++i) {
+            assert(std::isfinite(buf[i]));
+            if (start+i < samples) continue;
+            const double phase = 2*pi*hz*double(start+i)/rate;
+            for (int k=1;k<=8;++k) {
+                re[k-1] += buf[i]*std::cos(k*phase);
+                im[k-1] += buf[i]*std::sin(k*phase);
+            }
+        }
+    }
+    const double fundamental = 2*std::hypot(re[0],im[0])/samples;
+    double harmonics=0;
+    for (int k=1;k<8;++k) harmonics += re[k]*re[k]+im[k]*im[k];
+    assert(fundamental > 1e-6);
+    return {fundamental, 2*std::sqrt(harmonics)/samples/fundamental};
+}
+
 int main() {
     // Independent analytical reference from the Yeh/Smith transfer function,
     // Fullerton component values, t=m=0.5, electrical bass pot l=0.1;
@@ -83,6 +126,47 @@ int main() {
     const double clean = compression(0.25f), driven = compression(0.95f);
     std::printf("Master dynamic ratio %.4f -> %.4f\n", clean, driven);
     assert(driven < clean * 0.99);
+
+    // Bass fundamentals close to B0 (30.87 Hz), E1 (41.20 Hz), and A2.
+    // Use coherent integer Hz to measure fundamental/THD separately. Test
+    // the actual amp output, before any external cabinet IR.
+    for (float rate : {44100.0f, 48000.0f, 192000.0f}) {
+        for (int m=FX_AMP_HERITAGE_300;m<=FX_AMP_NORDIC_DRIVE;++m) {
+            const auto model=static_cast<fx_amp_type_t>(m);
+            const auto b=bass_measure(model, rate, 31, 0.2f, 0.06f);
+            const auto e=bass_measure(model, rate, 41, 0.2f, 0.06f);
+            const auto a=bass_measure(model, rate, 110, 0.2f, 0.06f);
+            const auto driven=bass_measure(model, rate, 41, 1.0f, 0.1f);
+            const auto mixed=bass_measure(model, rate, 41, 1.0f, 0.1f, 0.15f);
+            std::printf("%s %.0f Hz: B0/A2 %.2f dB; E1/A2 %.2f dB; low+high E1 change %.2f dB\n",
+                fx_amp_get_type_name(model),rate,20*std::log10(b.fundamental/a.fundamental),
+                20*std::log10(e.fundamental/a.fundamental),20*std::log10(mixed.fundamental/driven.fundamental));
+            // No guitar-style steep bass roll-off; adding an upper-band
+            // signal at high gain must not collapse the bass fundamental.
+            assert(b.fundamental > a.fundamental*0.70);
+            assert(e.fundamental > a.fundamental*0.75);
+            assert(mixed.fundamental > driven.fundamental*0.75);
+        }
+    }
+    const auto solid=bass_measure(FX_AMP_SOLID_800,48000,110,0.2f,0.15f);
+    const auto nordic_clean=bass_measure(FX_AMP_NORDIC_DRIVE,48000,719,0.15f,0.15f);
+    const auto nordic_dirty=bass_measure(FX_AMP_NORDIC_DRIVE,48000,719,1.0f,0.15f);
+    std::printf("Solid clean THD %.3f%%; Nordic clean %.3f%% -> dirty %.3f%%\n",
+        solid.thd*100,nordic_clean.thd*100,nordic_dirty.thd*100);
+    assert(solid.thd < 0.03);
+    assert(nordic_dirty.thd > 0.04 && nordic_dirty.thd > 3*nordic_clean.thd);
+    for (int m=FX_AMP_HERITAGE_300;m<=FX_AMP_NORDIC_DRIVE;++m) {
+        const auto model=static_cast<fx_amp_type_t>(m);
+        const auto bass_cut=bass_measure(model,48000,41,0.2f,0.04f,0,0.0f);
+        const auto bass_boost=bass_measure(model,48000,41,0.2f,0.04f,0,1.0f);
+        const auto mid_cut=bass_measure(model,48000,600,0.2f,0.04f,0,0.5f,0.0f);
+        const auto mid_boost=bass_measure(model,48000,600,0.2f,0.04f,0,0.5f,1.0f);
+        const auto treble_cut=bass_measure(model,48000,6000,0.2f,0.04f,0,0.5f,0.5f,0.0f);
+        const auto treble_boost=bass_measure(model,48000,6000,0.2f,0.04f,0,0.5f,0.5f,1.0f);
+        assert(bass_boost.fundamental > bass_cut.fundamental*3);
+        assert(mid_boost.fundamental > mid_cut.fundamental*2);
+        assert(treble_boost.fundamental > treble_cut.fundamental*2);
+    }
 
     // All voicings, extreme control movement, high internal sample rates,
     // silence recovery. Test continuous blocks with changing tone controls.

@@ -4,7 +4,7 @@
   "manufacturer": "Wyldtone",
   "version": "0.2.0",
   "category": "Amp",
-  "description": "12 classic algorithmic amp voicings based on the MIT-licensed 0xFX DSP by Dan Michael, with revised circuit tone stacks, dynamic saturation and oversampling; no cabinet IR included.",
+  "description": "15 algorithmic amp voicings: 12 revised models based on the MIT-licensed 0xFX DSP by Dan Michael and 3 original Wyldtone bass amps with split-band saturation, dynamic power stages and oversampling; no cabinet IR included.",
   "license": {
     "expression": "Apache-2.0 AND MIT",
     "notices": [

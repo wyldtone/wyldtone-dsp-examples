@@ -29,6 +29,10 @@ typedef enum {
     FX_AMP_SOLAR_MONOLITH,
     FX_AMP_ECLIPSE_DRONE,
     FX_AMP_EMERALD_DELUXE,
+    // Append only: existing guitar model choice indices remain stable.
+    FX_AMP_HERITAGE_300,
+    FX_AMP_SOLID_800,
+    FX_AMP_NORDIC_DRIVE,
     FX_AMP_COUNT
 } fx_amp_type_t;
 
@@ -71,6 +75,9 @@ typedef struct {
     float coupling_alpha[AMP_MAX_PREAMP_STAGES], stage_lp_alpha[AMP_MAX_PREAMP_STAGES];
     float power_dc_state, power_lp_state, power_lp_alpha, dc_alpha, voicing_sr;
     float smooth_params[FX_AMP_PARAM_COUNT];
+    // Dedicated bass path: complementary split, dirty-band voicing, power.
+    float bass_input_state, bass_split_state, bass_dirty_dc, bass_dirty_lp;
+    float bass_input_alpha, bass_split_alpha, bass_dirty_alpha;
     int tone_countdown;
     int num_stages;
     fx_tone_stack_3rd_t tone_stack;

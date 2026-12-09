@@ -1,7 +1,8 @@
 # Amp Collection (Wyldtone WAP)
 
-**Amp Collection** is a single stereo Wyldtone WebAssembly plugin containing the 12 algorithmic
-amp models from [Dan Michael's 0xFX](https://github.com/averagenative/0xFX).
+**Amp Collection** is a single stereo Wyldtone WebAssembly plugin with 15 algorithmic amp models:
+12 revised voicings from [Dan Michael's 0xFX](https://github.com/averagenative/0xFX) and
+3 original Wyldtone bass amp voicings.
 Select the model through the `Amp Model` **Choice** parameter; there are no
 neural NAM files and no external Cabinet/IR dependencies.
 
@@ -21,8 +22,11 @@ neural NAM files and no external Cabinet/IR dependencies.
 | 9 | Solar Monolith |
 | 10 | Eclipse Drone |
 | 11 | Emerald Ratrod Deluxe |
+| 12 | Heritage 300 (Bass) |
+| 13 | Solid 800 (Bass) |
+| 14 | Nordic Drive (Bass) |
 
-The models come from the original 0xFX C99 `amp.c` and `biquad.c`,
+The first twelve models come from the original 0xFX C99 `amp.c` and `biquad.c`,
 kept in `vendor/0xfx` with a trimmed derivative header. Upstream source
 revision: `5b248779c96dce6e64d0ed29cfa598014dc4d3c4`. The adapter uses
 its own per-channel DSP states, a short crossfade on model selection and the
@@ -30,12 +34,11 @@ WAP stereo bus ABI. Audio-thread processing performs no allocations.
 
 ## Parameters
 
-`Amp Model` is a real WAP `Choice` with the upstream's original names.
+`Amp Model` is a real WAP `Choice` with the upstream's original names and the three appended bass choices.
 The other fixed host-visible normalized parameters are `Gain`, `Volume`,
 `Bass`, `Mid`, `Treble`, `Presence`, `Sag`, `Master`, `Cut`,
 `Tone`, `Feedback` and the appended **Oversampling** Choice (Off / 2x / 4x).
-The 12 existing parameter indices and the stable plugin ID do not change.
-Old presets default to **Off (1x)**, so they keep their previous tone and timing.
+All 13 parameter IDs/indices, the stable plugin ID and the original model choice indices (0–11) remain unchanged. The model choice range is now 0–14; normalized ABI values differ, so use integer choice indices and exact version resolution rather than reusing old normalized automation. Existing 1x oversampling default is retained.
 
 
 **Model-specific parameters:** Cut affects Essex Chime, Tone affects Citrus
@@ -99,6 +102,33 @@ The stable plugin ID and parameter IDs/indexes remain unchanged, but version
 0.2.0 deliberately changes the sound. Do not silently substitute it for
 0.1.0 in exact-version presets or publish it as an Essentials update until
 listening and performance acceptance. Existing 1x default is retained.
+
+## Original Wyldtone bass voicings
+
+These are deliberately different DSP paths, not renamed guitar amps or
+measured replicas of branded hardware. A complementary low/high split
+preserves the un-clipped low band in the preamp. The reunited signal feeds
+bass-specific active EQ and model-specific power-stage headroom and sag.
+At extreme EQ/Master settings the power stage can still saturate the lows.
+
+| Model | Inspiration / character | Split | EQ centers (bass / mid / treble) |
+| --- | --- | ---: | --- |
+| Heritage 300 | classic valve bass, warm upper harmonics, softer power knee | 90 Hz | 80 / 450 / 3500 Hz |
+| Solid 800 | clean, punchy solid-state bass, large headroom | 110 Hz | 70 / 800 / 5000 Hz |
+| Nordic Drive | modern metal bass, saturated upper band, clean foundation | 180 Hz | 90 / 1000 / 4200 Hz |
+
+Bass voicings use the existing Gain, Volume, Bass, Mid, Treble, Presence,
+Sag, Master and Oversampling parameters. Cut, Tone and Feedback remain
+model-specific guitar controls. Start with low monitoring volume.
+Suggested listening starting points (not approved presets): Heritage Gain
+0.45 / Master 0.55 / 2x; Solid Gain 0.20 / Master 0.60 / 2x; Nordic Gain
+0.75 / Master 0.55 / 4x. Adjust Volume to match loudness. Test direct
+bass and with a suitable bass cabinet IR. All three are still listening
+candidates; test an active bass, low B and E, chords, and palm-muted notes.
+
+Native regressions measure B0/E1-range fundamentals, clean THD, high-gain
+harmonics, low-band retention with a simultaneous upper-band tone and EQ
+effect. All 15 choices enter the existing multi-rate/OS stability tests.
 
 Cabinet IR loading, mic simulation and post-amp effects are intentionally
 not included: chain Wyldtone's existing **IR Loader** after the Amp.
