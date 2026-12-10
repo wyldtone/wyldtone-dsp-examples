@@ -6,10 +6,10 @@
 /*
  * 0xFX — Amp modeling DSP
  *
- * Three-stage signal chain per amp model:
- *   1. Preamp: cascaded waveshaping gain stages (1-4 stages)
+ * Three-stage signal chain per amp model (Wyldtone DSP revision 0.2):
+ *   1. Preamp: cascaded, frequency-shaped soft saturation stages
  *   2. Tone stack: circuit-modeled R/C network (topology per amp model)
- *   3. Power amp: soft compression + sag
+ *   3. Power amp: master-driven saturation, compression and supply sag
  *
  * Tone stack topologies:
  *   - Fender TMB: 3rd-order passive R/C network (Yeh et al., DAFX 2006)
@@ -33,42 +33,38 @@ static inline float waveshape_tanh(float x) {
     return tanhf(x);
 }
 
-/* Asymmetric soft clipping — slightly uneven +/- response, more "tube-like" */
+/* Continuous, genuinely asymmetric soft saturation. Different positive and
+ * negative plate limits create even harmonics without a discontinuity or DC
+ * at zero input. The first derivative is unity on both sides of zero. */
 static inline float waveshape_asym(float x) {
-    return x / (1.0f + fabsf(x));
+    return x / (1.0f + fabsf(x) * (x >= 0.0f ? 0.80f : 1.35f));
 }
 
-/* Moderate saturation — between tanh and hard clip */
+/* Smooth saturation for lower-gain voicings. */
 static inline float waveshape_atan(float x) {
-    return atanf(x) * (2.0f / (float)M_PI);  /* normalize to ~[-1,1] */
+    return atanf(x) * (2.0f / (float)M_PI);
 }
 
-/* Hard clip with slight bias — transistor-like, aggressive */
-static inline float waveshape_hard(float x) {
-    x += 0.05f;  /* slight asymmetric bias */
-    if (x > 1.0f) x = 1.0f;
-    else if (x < -1.0f) x = -1.0f;
-    return x;
+/* Biased smooth triode approximation replaces repeated ideal hard clipping.
+ * Remove the idle bias and normalize the small-signal slope. The coupling
+ * filters remove the signal-dependent DC component between stages. */
+static inline float waveshape_high_gain(float x) {
+    const float bias = 0.16f;
+    const float idle = 0.1586485f; /* tanh(0.16) */
+    return (tanhf(x + bias) - idle) * 1.025822f;
 }
 
-/* ── Preamp gain stage (single stage) ─────────────────────────── */
-
-/*
- * Each stage: input_gain -> waveshaper -> DC blocking highpass
- * DC blocker is a simple first-order highpass at ~10Hz to remove
- * the DC offset introduced by asymmetric clipping.
- */
-static inline float preamp_stage(float in, float gain,
-                                 float (*shaper)(float),
-                                 float *dc_z1, float dc_coeff) {
-    float x = in * gain;
-    float shaped = shaper(x);
-
-    /* DC blocking: highpass at ~10Hz */
-    float dc_out = shaped - *dc_z1;
-    *dc_z1 = shaped - dc_coeff * dc_out;
-
-    return dc_out;
+/* Matched-z one-pole coupling/voicing filters. Stable at every OS rate. */
+static inline float pole_alpha(float frequency, float sr) {
+    return -expm1f(-2.0f * (float)M_PI * fminf(frequency, 0.45f * sr) / sr);
+}
+static inline float onepole_lp(float x, float *state, float alpha) {
+    *state += alpha * (x - *state);
+    if (fabsf(*state) < 1e-20f) *state = 0.0f;
+    return *state;
+}
+static inline float onepole_hp(float x, float *state, float alpha) {
+    return x - onepole_lp(x, state, alpha);
 }
 
 /* ── Tone stack topologies ────────────────────────────────────── */
@@ -78,20 +74,15 @@ typedef enum {
     TONE_STACK_MARSHALL_TMB,     /* Marshall-style passive TMB R/C network */
     TONE_STACK_VOX_CUT,          /* Vox-style treble cut control */
     TONE_STACK_TILT,             /* Single-knob tilt EQ */
+    TONE_STACK_BASS_ACTIVE,      /* Dedicated bass EQ and split-band preamp */
 } tone_stack_topology_t;
 
-/* Component values for a TMB (Treble-Mid-Bass) passive tone stack.
- *
- * The classic Fender/Marshall tone stack is a passive R/C ladder network
- * between preamp stages. The transfer function is 3rd order:
- *
- *   H(s) = (b1*s^2 + b2*s + b3) / (a0*s^3 + a1*s^2 + a2*s + 1)
- *
- * Where the coefficients are functions of R/C component values and
- * pot positions (bass, mid, treble = 0..1).
- *
- * Reference: "Digital Implementation of Musical Distortion Circuits
- * by Analysis and Simulation" — Yeh, Abel, Smith (DAFX 2006)
+/* Component values for the classic passive TMB network, see
+ * D. T. Yeh and J. O. Smith, "Discretization of the '59 Fender Bassman
+ * Tone Stack", DAFx-2006, Fig. 1:
+ * https://www.dafx.de/paper-archive/2006/papers/p_001.pdf
+ * The circuit equations below use capacitor voltages as physical states
+ * rather than the previous incorrect low-pass transfer function.
  */
 typedef struct {
     float R1;    /* Treble pot (ohms) */
@@ -138,7 +129,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * More midrange than Fender, warmer top, classic rock voicing */
     [FX_AMP_BRIT_CRUNCH] = {
         .num_stages = 3,
-        .stage_gains = { 4.0f, 3.0f, 2.5f, 0 },
+        .stage_gains = { 4.0f, 2.5f, 1.6f, 0 },
         .shaper = waveshape_asym,
         .tone_topology = TONE_STACK_MARSHALL_TMB,
         .tmb = {
@@ -158,8 +149,8 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * 4 gain stages (V1A, V1B, V2A, V2B), hard clipping. */
     [FX_AMP_SOUTHWEST_LEAD] = {
         .num_stages = 4,
-        .stage_gains = { 5.0f, 4.0f, 3.5f, 3.0f },
-        .shaper = waveshape_hard,
+        .stage_gains = { 5.0f, 2.7f, 2.3f, 1.7f },
+        .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_FENDER_TMB,
         .tmb = {
             .R1 = 250e3f,  .C1 = 500e-12f,    /* 250k treble, 500pF (from schematic) */
@@ -206,8 +197,8 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * Extra gain stages before tone stack for saturated character */
     [FX_AMP_MERIDIAN_HIGH_GAIN] = {
         .num_stages = 4,
-        .stage_gains = { 6.0f, 5.0f, 4.5f, 4.0f },
-        .shaper = waveshape_hard,
+        .stage_gains = { 6.0f, 3.0f, 2.5f, 1.9f },
+        .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_FENDER_TMB,
         .tmb = {
             .R1 = 250e3f,  .C1 = 500e-12f,   /* 250k treble pot, 500pF (lead ch.) */
@@ -224,7 +215,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * EL34 power section, warm and authoritative */
     [FX_AMP_CITRUS_ROAR] = {
         .num_stages = 3,
-        .stage_gains = { 4.5f, 3.5f, 3.0f, 0 },
+        .stage_gains = { 4.5f, 2.6f, 1.8f, 0 },
         .shaper = waveshape_tanh,
         .tone_topology = TONE_STACK_MARSHALL_TMB,
         .tmb = {
@@ -257,8 +248,8 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * Mid-forward, punchy, the sound of 80s rock */
     [FX_AMP_REGENT_800] = {
         .num_stages = 2,
-        .stage_gains = { 5.0f, 4.0f, 0, 0 },
-        .shaper = waveshape_hard,
+        .stage_gains = { 5.0f, 2.8f, 0, 0 },
+        .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_MARSHALL_TMB,
         .tmb = {
             .R1 = 220e3f,  .C1 = 470e-12f,   /* 220k treble, 470pF */
@@ -325,8 +316,8 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * 2x 6L6GC power tubes, 40W. TMB tone stack. */
     [FX_AMP_EMERALD_DELUXE] = {
         .num_stages = 3,
-        .stage_gains = { 3.5f, 4.0f, 2.0f, 0 },
-        .shaper = waveshape_hard,
+        .stage_gains = { 3.5f, 2.8f, 1.6f, 0 },
+        .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_FENDER_TMB,
         .tmb = {
             .R1 = 250e3f,  .C1 = 250e-12f,    /* 250k treble, 250pF (from schematic) */
@@ -337,343 +328,400 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
         .presence_freq = 4500.0f,
         .power_threshold = 0.70f,
     },
+    /* Original Wyldtone bass voicings; not measured commercial amp clones. */
+    [FX_AMP_HERITAGE_300] = {
+        .tone_topology = TONE_STACK_BASS_ACTIVE,
+        .presence_freq = 3200.0f,
+        .power_threshold = 0.85f,
+    },
+    [FX_AMP_SOLID_800] = {
+        .tone_topology = TONE_STACK_BASS_ACTIVE,
+        .presence_freq = 4200.0f,
+        .power_threshold = 1.85f,
+    },
+    [FX_AMP_NORDIC_DRIVE] = {
+        .tone_topology = TONE_STACK_BASS_ACTIVE,
+        .presence_freq = 3500.0f,
+        .power_threshold = 1.35f,
+    },
 };
 
-/* ── TMB Tone Stack — Circuit Model ──────────────────────────── */
-
-/*
- * Compute 3rd-order IIR coefficients from R/C component values and pot positions.
- *
- * The Fender/Marshall TMB tone stack is a passive ladder network. The analog
- * transfer function (Yeh et al., DAFX 2006) is:
- *
- *   H(s) = (b1*s^2 + b2*s + b3) / (a0*s^3 + a1*s^2 + a2*s + 1)
- *
- * where coefficients depend on component values and pot positions:
- *   t = treble pot position (0..1)
- *   m = mid pot position (0..1)
- *   b = bass pot position (0..1)
- *
- * The s-domain coefficients encode the exact interaction between controls
- * that makes each amp's tone stack sound unique — boosting bass affects
- * treble response and vice versa, just like the real circuit.
- *
- * Digitized via bilinear transform: s = (2/T) * (1 - z^-1) / (1 + z^-1)
+/* Wyldtone voicings are starting points for listening/tuning, not measured
+ * component-by-component amplifier reproductions. Each stage has its own
+ * coupling and bandwidth; the tight high-gain models remove more bass
+ * BEFORE saturation rather than only darkening the already clipped output.
  */
-static void tmb_compute_coefficients(fx_tone_stack_3rd_t *ts,
-                                     const tmb_components_t *comp,
-                                     double t, double m, double b,
-                                     double sr)
-{
-    /* Extract component values.
-     * Treble pot: CW (t=1) should give low R1 (more treble passes).
-     * Mid pot: CW (m=1) should give high R3 (less mid scoop).
-     * Bass pot: CW (b=1) gives high R2 (less bass shunted to ground). */
-    double R1 = comp->R1 * (1.0f - t) + 1.0f;   /* treble pot: low R = more treble */
-    double R1i = comp->R1 * t;                    /* treble pot inverse wiper */
-    double R2 = comp->R2 * b + 1.0f;             /* bass pot (correct direction) */
-    double R3 = comp->R3 * (1.0f - m) + 1.0f;   /* mid pot: low R = more mid scoop */
-    double R4 = comp->R4;
-    double C1 = comp->C1;
-    double C2 = comp->C2;
-    double C3 = comp->C3;
+typedef struct {
+    float input_hp, coupling_hp, stage_lp, power_drive, power_lp;
+} amp_voicing_t;
 
-    /*
-     * s-domain coefficients from the Yeh/Abel/Smith analysis.
-     *
-     * Numerator: H_num(s) = b1*s^2 + b2*s + b3
-     * Denominator: H_den(s) = a0*s^3 + a1*s^2 + a2*s + 1
-     *
-     * These expressions come from nodal analysis of the tone stack circuit.
-     * Each coefficient is a product of R and C values that capture the
-     * exact interaction between the three pot positions.
-     */
+static const amp_voicing_t voicing[FX_AMP_COUNT] = {
+    [FX_AMP_FULLERTON_CLEAN] = { 24,  18, 14000, 0.78f, 16000 },
+    [FX_AMP_BRIT_CRUNCH]    = { 42,  48,  9500, 1.12f, 12000 },
+    [FX_AMP_SOUTHWEST_LEAD] = { 58,  78,  8500, 1.12f, 11000 },
+    [FX_AMP_ESSEX_CHIME]    = { 35,  28, 12500, 1.00f, 15000 },
+    [FX_AMP_TWEED_BLUES]    = { 28,  25, 10000, 1.20f, 12000 },
+    [FX_AMP_MERIDIAN_HIGH_GAIN] = { 64, 86, 9000, 1.08f, 11500 },
+    [FX_AMP_CITRUS_ROAR]    = { 36,  40,  8500, 1.25f, 10500 },
+    [FX_AMP_CITRUS_TERROR]  = { 40,  42, 10000, 1.20f, 12000 },
+    [FX_AMP_REGENT_800]     = { 48,  60, 11000, 1.15f, 12500 },
+    [FX_AMP_SOLAR_MONOLITH] = { 16,  14, 12000, 0.85f, 14500 },
+    [FX_AMP_ECLIPSE_DRONE]  = { 14,  12,  9000, 1.10f, 11000 },
+    [FX_AMP_EMERALD_DELUXE] = { 34,  35, 10500, 1.00f, 13500 },
+    [FX_AMP_HERITAGE_300]   = { 7,    7,  9000, 1.00f, 12000 },
+    [FX_AMP_SOLID_800]      = { 5,    5, 16000, 1.00f, 18000 },
+    [FX_AMP_NORDIC_DRIVE]   = { 7,    7, 10000, 1.00f, 14000 },
+};
 
-    /* Numerator coefficients (s-domain) */
-    double sb1 = C1 * C3 * R1 * R3
-              + C1 * C3 * R3 * R4
-              + C2 * C3 * R2 * R4;
+/* Bass amp EQ / drive voicing. These are musically inspired starting
+ * points, not circuit-identical SVT/GK/Darkglass emulations. Crossover
+ * and drive range are intentionally model-specific. */
+typedef struct {
+    float split_hz, dirty_lp_hz;
+    float bass_hz, mid_hz, mid_q, treble_hz;
+    float drive_range, blend_min, blend_range;
+    float power_headroom, sag_scale, power_gain;
+} bass_voicing_t;
 
-    double sb2 = C1 * R1
-              + C1 * R3
-              + C2 * R2
-              + C3 * R3
-              + C3 * R4;
+static const bass_voicing_t bass_voicings[3] = {
+    /* Heritage: warm upper harmonics, low-mid authority, softer power stage. */
+    { 90,  6500,  80,  450, 0.85f, 3500,  6.0f, 0.10f, 0.85f, 0.90f, 0.85f, 1.65f },
+    /* Solid: neutral low end, fast response, generous solid-state headroom. */
+    { 110, 12500,  70,  800, 0.90f, 5000,  2.0f, 0.00f, 0.45f, 2.80f, 0.12f, 1.70f },
+    /* Nordic: high-band dirt on a complementary, un-clipped low-band path. */
+    { 180,  7800,  90, 1000, 0.85f, 4200, 18.0f, 0.10f, 0.90f, 2.20f, 0.20f, 1.55f },
+};
 
-    double sb3 = 1.0f;
-
-    /* Denominator coefficients (s-domain) */
-    double sa0 = C1 * C2 * C3 * R1 * R2 * R4
-              + C1 * C2 * C3 * R1 * R2 * R3
-              + C1 * C2 * C3 * R2 * R3 * R4;
-
-    double sa1 = C1 * C2 * R1 * R2
-              + C1 * C2 * R2 * R4
-              + C1 * C3 * R1 * R3
-              + C1 * C3 * R1 * R4
-              + C1 * C3 * R3 * R4
-              + C2 * C3 * R2 * R3
-              + C2 * C3 * R2 * R4
-              + C2 * C3 * R3 * R4
-              + C1 * C2 * R1i * R2;
-
-    double sa2 = C1 * R1
-              + C1 * R3
-              + C2 * R2
-              + C3 * R3
-              + C3 * R4
-              + C1 * R1i
-              + C2 * R4;
-
-    /* sa3 = 1.0 (normalized) */
-
-    /*
-     * Bilinear transform: s = (2*sr) * (1 - z^-1) / (1 + z^-1)
-     *
-     * For a 3rd-order system H(s) = (b1*s^2 + b2*s + b3) / (a0*s^3 + a1*s^2 + a2*s + 1):
-     *
-     * Substitute s = c*(1-z^-1)/(1+z^-1) where c = 2*sr (pre-warping omitted
-     * for tone stacks since the interesting frequencies are well below Nyquist).
-     *
-     * Multiply out to get z-domain coefficients.
-     */
-    double c = 2.0f * sr;
-    double c2 = c * c;
-    double c3 = c2 * c;
-
-    /* Denominator: a0*c^3 + a1*c^2 + a2*c + 1 (for normalization) */
-    double A0 = sa0 * c3 + sa1 * c2 + sa2 * c + 1.0f;
-
-    /* Guard against division by zero (shouldn't happen with valid components) */
-    if (fabs(A0) < 1e-30f) A0 = 1e-30f;
-
-    double inv_A0 = 1.0f / A0;
-
-    /* z-domain numerator coefficients (after bilinear substitution and expansion) */
-    /* B(z) = B0 + B1*z^-1 + B2*z^-2 + B3*z^-3 */
-    double B0 = (sb1 * c2 + sb2 * c + sb3);
-    double B1 = (-2.0f * sb1 * c2 + 2.0f * sb3);
-    double B2 = (sb1 * c2 - sb2 * c + sb3);
-    /* Note: numerator is 2nd order in s, so z-domain is 3rd order with B3=0
-     * after proper bilinear expansion. However, the bilinear transform of
-     * a ratio needs matching orders. We pad with (1+z^-1) to make 3rd order. */
-
-    /* Actually, the proper bilinear transform for mixed orders:
-     * Numerator has s^2 max, denominator has s^3 max.
-     * When we substitute s = c*(1-z^-1)/(1+z^-1) and multiply by (1+z^-1)^3:
-     * - Denominator: a0*c^3*(1-z^-1)^3 + a1*c^2*(1-z^-1)^2*(1+z^-1)
-     *                + a2*c*(1-z^-1)*(1+z^-1)^2 + (1+z^-1)^3
-     * - Numerator:   b1*c^2*(1-z^-1)^2*(1+z^-1) + b2*c*(1-z^-1)*(1+z^-1)^2
-     *                + b3*(1+z^-1)^3
-     *
-     * Expand (1-z^-1)^3 = 1 - 3z^-1 + 3z^-2 - z^-3
-     * (1-z^-1)^2*(1+z^-1) = 1 - z^-1 - z^-2 + z^-3
-     * (1-z^-1)*(1+z^-1)^2 = 1 + z^-1 - z^-2 - z^-3
-     * (1+z^-1)^3 = 1 + 3z^-1 + 3z^-2 + z^-3
-     */
-
-    /* Recalculate properly with full polynomial expansion */
-    double num0 =  sb1*c2 + sb2*c + sb3;
-    double num1 = -sb1*c2 + sb2*c + 3.0f*sb3;   /* from (1-z)(1+z) and (1+z)^3 expansion */
-    double num2 = -sb1*c2 - sb2*c + 3.0f*sb3;
-    double num3 =  sb1*c2 - sb2*c + sb3;
-
-    /* Wait — let me be more careful. Using the expansion patterns above:
-     * b1*c^2 * [1, -1, -1, +1]  (coefficient of (1-z^-1)^2*(1+z^-1))
-     * b2*c   * [1, +1, -1, -1]  (coefficient of (1-z^-1)*(1+z^-1)^2)
-     * b3     * [1, +3, +3, +1]  (coefficient of (1+z^-1)^3)
-     */
-    num0 = sb1*c2 * 1.0f + sb2*c * 1.0f + sb3 * 1.0f;
-    num1 = sb1*c2 *(-1.0f) + sb2*c * 1.0f + sb3 * 3.0f;
-    num2 = sb1*c2 *(-1.0f) + sb2*c *(-1.0f) + sb3 * 3.0f;
-    num3 = sb1*c2 * 1.0f + sb2*c *(-1.0f) + sb3 * 1.0f;
-
-    /* Denominator z-domain:
-     * a0*c^3 * [1, -3, +3, -1]  (coefficient of (1-z^-1)^3)
-     * a1*c^2 * [1, -1, -1, +1]  (coefficient of (1-z^-1)^2*(1+z^-1))
-     * a2*c   * [1, +1, -1, -1]  (coefficient of (1-z^-1)*(1+z^-1)^2)
-     * 1      * [1, +3, +3, +1]  (coefficient of (1+z^-1)^3)
-     */
-    double den0 = sa0*c3 * 1.0f + sa1*c2 * 1.0f + sa2*c * 1.0f + 1.0f;
-    double den1 = sa0*c3 *(-3.0f) + sa1*c2 *(-1.0f) + sa2*c * 1.0f + 3.0f;
-    double den2 = sa0*c3 * 3.0f + sa1*c2 *(-1.0f) + sa2*c *(-1.0f) + 3.0f;
-    double den3 = sa0*c3 *(-1.0f) + sa1*c2 * 1.0f + sa2*c *(-1.0f) + 1.0f;
-
-    /* Normalize by den0 (= A0, already computed) */
-    double inv_den0 = 1.0f / den0;
-
-    ts->b0 = num0 * inv_den0;
-    ts->b1 = num1 * inv_den0;
-    ts->b2 = num2 * inv_den0;
-    ts->b3 = num3 * inv_den0;
-    ts->a1 = den1 * inv_den0;
-    ts->a2 = den2 * inv_den0;
-    ts->a3 = den3 * inv_den0;
+static bool is_bass_amp(fx_amp_type_t type) {
+    return type >= FX_AMP_HERITAGE_300 && type <= FX_AMP_NORDIC_DRIVE;
+}
+static const bass_voicing_t *bass_voice(fx_amp_type_t type) {
+    return &bass_voicings[type - FX_AMP_HERITAGE_300];
 }
 
-/* Process one sample through the 3rd-order tone stack filter.
- * Uses transposed direct form II for numerical stability. */
-static inline float tone_stack_3rd_process(fx_tone_stack_3rd_t *ts, float in) {
-    double out = ts->b0 * (double)in + ts->z1;
-    ts->z1 = ts->b1 * in - ts->a1 * out + ts->z2;
-    ts->z2 = ts->b2 * in - ts->a2 * out + ts->z3;
-    ts->z3 = ts->b3 * in - ts->a3 * out;
+/* Smooth solid-state current limiting with substantially more headroom
+ * than the tube-inspired voicing. Unit slope around zero. */
+static inline float bass_solid_shape(float x) {
+    return x / sqrtf(1.0f + x * x);
+}
 
-    /* Stability protection: clamp state variables to prevent runaway.
-     * If any state exceeds ±100, the filter is unstable — reset it. */
-    if (ts->z1 > 100.0f || ts->z1 < -100.0f ||
-        ts->z2 > 100.0f || ts->z2 < -100.0f ||
-        ts->z3 > 100.0f || ts->z3 < -100.0f ||
-        !isfinite(out)) {  /* non-finite guard */
-        ts->z1 = ts->z2 = ts->z3 = 0.0f;
+/* Original circuit-inspired voicings, not measured hardware replicas.
+ * Each stage has its own coupling, bandwidth, knee and saturation law.
+ * Tone-stack placement, pre-emphasis and power response vary by amp.
+ */
+typedef enum { G_TUBE, G_ROUND, G_DIODE } guitar_shape_t;
+typedef struct { float hp,lp,knee,bias; guitar_shape_t shape; } guitar_stage_t;
+typedef struct {
+    float input_pad, first_floor, later_floor;
+    int tone_after;
+    guitar_stage_t stages[AMP_MAX_PREAMP_STAGES];
+    float pre_hz,pre_db,pre_q,post_hz,post_db,post_q,bright_hz,bright_db;
+    float recovery,power_knee,sag_scale,sag_attack_ms,sag_release_ms;
+    guitar_shape_t power_shape;
+} guitar_voice_t;
+#define TUBE(h,l,k,b) {h,l,k,b,G_TUBE}
+#define ROUND(h,l,k) {h,l,k,0,G_ROUND}
+#define DIODE(h,l,k) {h,l,k,0,G_DIODE}
+static const guitar_voice_t guitar_voices[FX_AMP_HERITAGE_300] = {
+    /* Fullerton: early passive EQ, spacious clean headroom, bright attack. */
+    [FX_AMP_FULLERTON_CLEAN] = {
+        .input_pad=.50f,.first_floor=.32f,.later_floor=.82f,.tone_after=0,
+        .stages={ROUND(26,15500,1.8f),TUBE(22,14000,1.45f,.08f)},
+        .pre_hz=2200,.pre_db=1.5f,.pre_q=.65f,.post_hz=700,.post_db=-1.5f,.post_q=.65f,
+        .bright_hz=2800,.bright_db=2.5f,
+        .recovery=4.5f,.power_knee=1.25f,.sag_scale=.42f,.sag_attack_ms=15,.sag_release_ms=140,.power_shape=G_ROUND,
+    },
+    /* British Crunch: broad midrange and progressive asymmetric breakup. */
+    [FX_AMP_BRIT_CRUNCH] = {
+        .input_pad=.50f,.first_floor=.18f,.later_floor=.68f,.tone_after=2,
+        .stages={TUBE(48,14000,1.25f,.16f),TUBE(72,9800,.86f,-.21f),ROUND(48,8500,1.35f)},
+        .pre_hz=780,.pre_db=3.0f,.pre_q=.75f,.post_hz=950,.post_db=3.0f,.post_q=.85f,
+        .bright_hz=2100,.bright_db=3.0f,
+        .recovery=4.1f,.power_knee=.72f,.sag_scale=.70f,.sag_attack_ms=10,.sag_release_ms=190,.power_shape=G_TUBE,
+    },
+    /* Southwest: fuller lows, hollow mids, dark recovery and softer sag. */
+    [FX_AMP_SOUTHWEST_LEAD] = {
+        .input_pad=.44f,.first_floor=.13f,.later_floor=.62f,.tone_after=3,
+        .stages={TUBE(42,13000,1.15f,.12f),TUBE(72,7800,.84f,-.22f),
+                 TUBE(90,6500,.80f,.30f),ROUND(36,10500,1.45f)},
+        .pre_hz=180,.pre_db=1.5f,.pre_q=.75f,.post_hz=650,.post_db=-4.5f,.post_q=.90f,
+        .bright_hz=2200,.bright_db=.8f,
+        .recovery=3.8f,.power_knee=.94f,.sag_scale=.90f,.sag_attack_ms=13,.sag_release_ms=240,.power_shape=G_TUBE,
+    },
+    /* Essex: bright upper mids, tone stack between the two gain stages. */
+    [FX_AMP_ESSEX_CHIME] = {
+        .input_pad=.50f,.first_floor=.26f,.later_floor=.78f,.tone_after=0,
+        .stages={TUBE(42,17000,1.32f,.11f),TUBE(38,14500,.90f,-.13f)},
+        .pre_hz=2700,.pre_db=3.8f,.pre_q=.85f,.post_hz=1550,.post_db=1.8f,.post_q=.85f,
+        .bright_hz=2300,.bright_db=3.0f,
+        .recovery=1.45f,.power_knee=.72f,.sag_scale=.76f,.sag_attack_ms=8,.sag_release_ms=175,.power_shape=G_TUBE,
+    },
+    /* Tweed: loose lows and early, softer power breakup. */
+    [FX_AMP_TWEED_BLUES] = {
+        .input_pad=.50f,.first_floor=.25f,.later_floor=.76f,.tone_after=0,
+        .stages={TUBE(21,10500,1.15f,.20f),TUBE(24,8200,.78f,-.25f)},
+        .pre_hz=280,.pre_db=2.0f,.pre_q=.80f,.post_hz=440,.post_db=3.2f,.post_q=.75f,
+        .bright_hz=1900,.bright_db=.4f,
+        .recovery=4.6f,.power_knee=.58f,.sag_scale=1.0f,.sag_attack_ms=14,.sag_release_ms=230,.power_shape=G_TUBE,
+    },
+    /* Meridian: tighten lows BEFORE clipping, upper-mid aggression,
+     * alternating sharp/smooth stages and a stiff power supply. */
+    [FX_AMP_MERIDIAN_HIGH_GAIN] = {
+        .input_pad=.44f,.first_floor=.12f,.later_floor=.66f,.tone_after=3,
+        .stages={TUBE(92,15500,1.10f,.12f),TUBE(145,11500,.68f,-.30f),
+                 TUBE(170,9500,.70f,.17f),ROUND(68,13000,1.40f)},
+        .pre_hz=1100,.pre_db=4.0f,.pre_q=.80f,.post_hz=1400,.post_db=3.5f,.post_q=.95f,
+        .bright_hz=2500,.bright_db=2.8f,
+        .recovery=3.8f,.power_knee=1.20f,.sag_scale=.24f,.sag_attack_ms=5,.sag_release_ms=85,.power_shape=G_ROUND,
+    },
+    /* Citrus Roar: thick low mids, darker clipping bandwidth. */
+    [FX_AMP_CITRUS_ROAR] = {
+        .input_pad=.50f,.first_floor=.18f,.later_floor=.64f,.tone_after=2,
+        .stages={TUBE(30,10000,1.12f,.18f),TUBE(38,6800,.70f,-.28f),ROUND(32,7200,1.20f)},
+        .pre_hz=340,.pre_db=4.0f,.pre_q=.72f,.post_hz=520,.post_db=3.5f,.post_q=.85f,
+        .bright_hz=1800,.bright_db=0,
+        .recovery=4.1f,.power_knee=.70f,.sag_scale=.72f,.sag_attack_ms=10,.sag_release_ms=205,.power_shape=G_TUBE,
+    },
+    /* Citrus Terror: simpler interstage tilt and lively power breakup. */
+    [FX_AMP_CITRUS_TERROR] = {
+        .input_pad=.50f,.first_floor=.20f,.later_floor=.70f,.tone_after=0,
+        .stages={TUBE(55,12000,1.0f,.24f),TUBE(65,9500,.67f,-.18f)},
+        .pre_hz=900,.pre_db=2.8f,.pre_q=.85f,.post_hz=1700,.post_db=1.7f,.post_q=.85f,
+        .bright_hz=1900,.bright_db=1.0f,
+        .recovery=1.55f,.power_knee=.53f,.sag_scale=.85f,.sag_attack_ms=7,.sag_release_ms=160,.power_shape=G_TUBE,
+    },
+    /* Regent: tight lows, sharper upper mids, less supply droop. */
+    [FX_AMP_REGENT_800] = {
+        .input_pad=.48f,.first_floor=.14f,.later_floor=.70f,.tone_after=1,
+        .stages={TUBE(72,15500,1.2f,.12f),TUBE(110,12000,.70f,-.32f)},
+        .pre_hz=1250,.pre_db=4.0f,.pre_q=.90f,.post_hz=1850,.post_db=3.0f,.post_q=.95f,
+        .bright_hz=2400,.bright_db=3.2f,
+        .recovery=4.0f,.power_knee=.88f,.sag_scale=.40f,.sag_attack_ms=7,.sag_release_ms=120,.power_shape=G_TUBE,
+    },
+    /* Solar: large, relatively clean iron, low fundamentals and dynamics. */
+    [FX_AMP_SOLAR_MONOLITH] = {
+        .input_pad=.50f,.first_floor=.33f,.later_floor=.85f,.tone_after=0,
+        .stages={ROUND(16,15500,1.9f),ROUND(14,15000,1.65f)},
+        .pre_hz=140,.pre_db=2.4f,.pre_q=.80f,.post_hz=260,.post_db=2.0f,.post_q=.75f,
+        .bright_hz=2500,.bright_db=.3f,
+        .recovery=4.6f,.power_knee=1.50f,.sag_scale=.20f,.sag_attack_ms=15,.sag_release_ms=120,.power_shape=G_ROUND,
+    },
+    /* Eclipse: dark asymmetric clipping, slow sag and power saturation. */
+    [FX_AMP_ECLIPSE_DRONE] = {
+        .input_pad=.50f,.first_floor=.23f,.later_floor=.75f,.tone_after=1,
+        .stages={TUBE(14,7600,.82f,.24f),TUBE(18,5800,.58f,-.28f)},
+        .pre_hz=150,.pre_db=4.2f,.pre_q=.80f,.post_hz=280,.post_db=4.5f,.post_q=.85f,
+        .bright_hz=2000,.bright_db=0,
+        .recovery=4.3f,.power_knee=.65f,.sag_scale=.95f,.sag_attack_ms=18,.sag_release_ms=260,.power_shape=G_TUBE,
+    },
+    /* Emerald: clean front stage, diode-like middle and tube recovery. */
+    [FX_AMP_EMERALD_DELUXE] = {
+        .input_pad=.50f,.first_floor=.20f,.later_floor=.66f,.tone_after=2,
+        .stages={ROUND(32,15000,1.5f),DIODE(58,9500,.58f),TUBE(40,13500,1.40f,.10f)},
+        .pre_hz=680,.pre_db=1.2f,.pre_q=.85f,.post_hz=2400,.post_db=2.0f,.post_q=.80f,
+        .bright_hz=2600,.bright_db=1.5f,
+        .recovery=4.0f,.power_knee=1.05f,.sag_scale=.48f,.sag_attack_ms=12,.sag_release_ms=150,.power_shape=G_ROUND,
+    },
+};
+#undef TUBE
+#undef ROUND
+#undef DIODE
+static inline float guitar_shape(float x,float knee,float bias,float idle,float slope,guitar_shape_t shape) {
+    const float z=x/knee;
+    if(shape==G_ROUND) return x/sqrtf(1.0f+z*z);
+    if(shape==G_DIODE) return x/(1.0f+fabsf(z));
+    return knee*(tanhf(z+bias)-idle)*slope;
+}
+static void update_voicing(fx_amp_state_t *amp, float sr) {
+    const amp_voicing_t *v = &voicing[amp->type];
+    for (int s = 0; s < AMP_MAX_PREAMP_STAGES; ++s) {
+        amp->coupling_alpha[s] = pole_alpha(s == 0 ? v->input_hp :
+            v->coupling_hp * (1.0f + 0.18f * (s - 1)), sr);
+        amp->stage_lp_alpha[s] = pole_alpha(v->stage_lp / (1.0f + 0.12f * s), sr);
+    }
+    amp->dc_alpha = pole_alpha(8.0f, sr);
+    amp->power_lp_alpha = pole_alpha(v->power_lp, sr);
+    if (is_bass_amp(amp->type)) {
+        const bass_voicing_t *b = bass_voice(amp->type);
+        amp->bass_input_alpha = pole_alpha(v->input_hp, sr);
+        amp->bass_split_alpha = pole_alpha(b->split_hz, sr);
+        amp->bass_dirty_alpha = pole_alpha(b->dirty_lp_hz, sr);
+        amp->dc_alpha = pole_alpha(4.0f, sr);
+    }
+    if (!is_bass_amp(amp->type)) {
+        const guitar_voice_t *g=&guitar_voices[amp->type];
+        for (int s=0;s<amp_configs[amp->type].num_stages;++s) {
+            const guitar_stage_t *stage=&g->stages[s];
+            amp->coupling_alpha[s]=pole_alpha(stage->hp,sr);
+            amp->stage_lp_alpha[s]=pole_alpha(stage->lp,sr);
+            amp->stage_idle[s]=tanhf(stage->bias);
+            amp->stage_slope[s]=1.0f/(1.0f-amp->stage_idle[s]*amp->stage_idle[s]);
+        }
+        fx_biquad_peak(&amp->guitar_pre_focus,g->pre_hz,g->pre_db,g->pre_q,sr);
+        fx_biquad_peak(&amp->guitar_post_focus,g->post_hz,g->post_db,g->post_q,sr);
+        fx_biquad_highshelf(&amp->guitar_bright,g->bright_hz,g->bright_db,sr);
+    }
+    amp->voicing_sr = sr;
+}
+
+/* Physical TMB RC state-space model, independently derived by KCL from
+ * Yeh/Smith Fig. 1. The input source is ideal, output is unloaded, as in
+ * the analytical model in the paper. R1 is the treble pot; its wiper only
+ * selects output, so the state matrix is independent of treble.
+ *
+ * Nodes: u=input, a=R4/C2/C3 junction, B=top of treble pot,
+ * C=bottom of treble pot, D=mid-pot wiper. Capacitor voltages:
+ * v0=u-B, v1=a-C, v2=a-D. Rb=bass+upper mid, Rd=lower mid.
+ * KCL gives a, then currents through the three capacitors. */
+static void tmb_equations(const tmb_components_t *p, double rb, double rd,
+                          double t, const double v[3], double u,
+                          double dv[3], double *out) {
+    const double g1 = 1.0 / p->R1, g4 = 1.0 / p->R4, gd = 1.0 / rd;
+    const double a = ((g1 + g4) * u + g1 * (v[1] - v[0]) + gd * v[2])
+                   / (g1 + g4 + gd);
+    const double i1 = g1 * (u - v[0] - a + v[1]);
+    const double branch = (v[2] - v[1]) / rb;
+    dv[0] = i1 / p->C1;
+    dv[1] = (branch - i1) / p->C2;
+    dv[2] = ((a - v[2]) * gd - branch) / p->C3;
+    *out = t * (u - v[0]) + (1.0 - t) * (a - v[1]);
+}
+
+/* The trapezoidal (bilinear) integrators preserve capacitor state while
+ * the controls move. Solve the 3x3 system only at control-rate updates,
+ * not per audio sample. Partial pivoting and double precision avoid the
+ * near-unit-circle cancellation of a direct-form third-order polynomial
+ * at high oversampling rates. */
+static void tmb_compute_coefficients(fx_tone_stack_3rd_t *ts,
+                                     const tmb_components_t *p,
+                                     double t, double m, double b, double sr) {
+    /* 10% resistance at noon, typical audio-taper bass potentiometer. */
+    const double l = (pow(81.0, b) - 1.0) / 80.0;
+    const double rb = fmax(1.0, l * p->R2 + (1.0 - m) * p->R3);
+    const double rd = fmax(1.0, m * p->R3);
+    const double h = 0.5 / sr;
+    double matrix[3][7] = {{0}};
+    for (int j = 0; j < 3; ++j) {
+        double v[3] = {0}, dv[3], out;
+        v[j] = 1.0;
+        tmb_equations(p, rb, rd, t, v, 0.0, dv, &out);
+        ts->output_state[j] = out;
+        for (int i = 0; i < 3; ++i) matrix[i][j] = (i == j ? 1.0 : 0.0) - h * dv[i];
+        matrix[j][3 + j] = 1.0;
+    }
+    {
+        const double zero[3] = {0};
+        double dv[3];
+        tmb_equations(p, rb, rd, t, zero, 1.0, dv, &ts->output_input);
+        for (int i = 0; i < 3; ++i) matrix[i][6] = h * dv[i];
+    }
+    for (int j = 0; j < 3; ++j) {
+        int pivot = j;
+        for (int i = j + 1; i < 3; ++i)
+            if (fabs(matrix[i][j]) > fabs(matrix[pivot][j])) pivot = i;
+        for (int k = j; k < 7; ++k) {
+            double tmp = matrix[j][k];
+            matrix[j][k] = matrix[pivot][k];
+            matrix[pivot][k] = tmp;
+        }
+        const double diagonal = matrix[j][j];
+        /* Positive R/C values imply a nonsingular passive system. */
+        for (int k = j; k < 7; ++k) matrix[j][k] /= diagonal;
+        for (int i = 0; i < 3; ++i) if (i != j) {
+            const double scale = matrix[i][j];
+            for (int k = j; k < 7; ++k) matrix[i][k] -= scale * matrix[j][k];
+        }
+    }
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) ts->transition[i][j] = matrix[i][3 + j];
+        ts->input[i] = matrix[i][6];
+    }
+}
+
+static inline float tone_stack_3rd_process(fx_tone_stack_3rd_t *ts, float in) {
+    double v[3], out = ts->output_input * in;
+    for (int i = 0; i < 3; ++i)
+        v[i] = ts->input[i] * in + ts->transition[i][0] * ts->z[0] +
+               ts->transition[i][1] * ts->z[1] + ts->transition[i][2] * ts->z[2];
+    for (int i = 0; i < 3; ++i) {
+        out += ts->output_state[i] * v[i];
+        ts->z[i] = 2.0 * v[i] - ts->z[i];
+        if (fabs(ts->z[i]) < 1e-22) ts->z[i] = 0.0;
+    }
+    if (!isfinite(out) || fabs(out) > 100.0) {
+        memset(ts->z, 0, sizeof(ts->z));
         return 0.0f;
     }
-
-    /* Flush denormals */
-    if (ts->z1 > -1e-22 && ts->z1 < 1e-22) ts->z1 = 0.0f;
-    if (ts->z2 > -1e-22 && ts->z2 < 1e-22) ts->z2 = 0.0f;
-    if (ts->z3 > -1e-22 && ts->z3 < 1e-22) ts->z3 = 0.0f;
-
     return (float)out;
 }
 
-/* ── Vox Cut Control — 1st order lowpass ─────────────────────── */
-
-/*
- * The Vox AC30 "Cut" control is a simple treble cut — a 1st-order lowpass
- * with variable cutoff. The AC30's Top Boost channel also has bass/treble
- * controls, but the defining character is the Cut control on the output.
- *
- * We model the bass and treble as biquad shelves (since the AC30 Top Boost
- * channel does have these) but the Cut control as a 1st-order LPF, which
- * is what gives the Vox its signature HF rolloff character.
- *
- * Cut knob at 0: wide open (cutoff at ~20kHz, essentially bypassed)
- * Cut knob at 1: fully cut (cutoff at ~1kHz, very dark)
- *
- * The real circuit: 1M log pot + cap to ground. We interpolate cutoff
- * frequency logarithmically between 1kHz and 20kHz.
- */
-static void vox_cut_compute(fx_biquad_t *bq, float cut, float bass,
-                            float treble, float sr) {
-    /* The AC30 Top Boost bass/treble interact with the cut control.
-     * We model the combined effect as a lowpass whose cutoff is controlled
-     * by the Cut knob, with bass/treble modifying the slope. */
-    float cut_freq = 1000.0f * powf(20.0f, 1.0f - cut);  /* 20kHz -> 1kHz */
-    float q = 0.5f + treble * 0.3f;  /* treble affects resonance slightly */
-    (void)bass;  /* bass primarily affects preamp coupling in Vox, modeled elsewhere */
-    fx_biquad_lowpass(bq, cut_freq, q, sr);
+#ifdef WYLDTONE_NATIVE_TEST
+/* Native regression hook: isolate the production circuit from saturation. */
+float fx_amp_test_tone_sample(fx_amp_state_t *amp, float in) {
+    return tone_stack_3rd_process(&amp->tone_stack, in);
 }
+#endif
 
-/* ── Tilt EQ — single-knob bass/treble seesaw ────────────────── */
-
-/*
- * The Tiny Terror's single "Tone" knob is a tilt EQ:
- * - CCW (0.0): boosts bass, cuts treble -> warm/dark
- * - Center (0.5): flat
- * - CW (1.0): cuts bass, boosts treble -> bright/cutting
- *
- * Implemented as a low shelf + high shelf with inverted gains.
- * Tilt center frequency around 800Hz.
- */
-static void tilt_eq_compute(fx_biquad_t *bq, float tone, float sr) {
-    /* Map tone 0..1 to tilt in dB: -12dB to +12dB treble
-     * (bass is inverted) */
-    float tilt_db = (tone - 0.5f) * 24.0f;
-
-    /* We use a single 1st-order shelving filter at 800Hz.
-     * Positive tilt_db = boost treble (highshelf gain), which
-     * simultaneously reduces bass (it's a tilt). */
-    fx_biquad_highshelf(bq, 800.0f, tilt_db, sr);
+static inline double pot(float x) {
+    return fmin(0.99, fmax(0.01, x));
 }
-
-/* ── Tone stack update ────────────────────────────────────────── */
 
 static void amp_update_tone_stack(fx_amp_state_t *amp, float sr) {
     const amp_model_config_t *cfg = &amp_configs[amp->type];
-
+    const float *p = amp->smooth_params;
+    const float bass = p[FX_AMP_PARAM_BASS], mid = p[FX_AMP_PARAM_MID];
+    const float treble = p[FX_AMP_PARAM_TREBLE], presence = p[FX_AMP_PARAM_PRESENCE];
+    const float cut = p[FX_AMP_PARAM_CUT], tone = p[FX_AMP_PARAM_TONE];
     switch (cfg->tone_topology) {
         case TONE_STACK_FENDER_TMB:
-        case TONE_STACK_MARSHALL_TMB: {
-            /* Circuit-modeled TMB tone stack */
-            float t = amp->params[FX_AMP_PARAM_TREBLE];
-            float m = amp->params[FX_AMP_PARAM_MID];
-            float b = amp->params[FX_AMP_PARAM_BASS];
-
-            /* Clamp pot positions to avoid degenerate filter coefficients.
-             * Real pots have a small resistance even at zero. */
-            if (t < 0.01f) t = 0.01f;
-            if (m < 0.01f) m = 0.01f;
-            if (b < 0.01f) b = 0.01f;
-            if (t > 0.99f) t = 0.99f;
-            if (m > 0.99f) m = 0.99f;
-            if (b > 0.99f) b = 0.99f;
-
-            tmb_compute_coefficients(&amp->tone_stack, &cfg->tmb, t, m, b, sr);
-
-            /* Presence is a separate negative-feedback shelf, not part of
-             * the passive tone stack. It lives in the power amp section.
-             * Typically a high shelf around 4-6kHz. */
-            float pres_db = (amp->params[FX_AMP_PARAM_PRESENCE] - 0.5f) * 16.0f;
-            fx_biquad_highshelf(&amp->presence_filter, cfg->presence_freq, pres_db, sr);
+        case TONE_STACK_MARSHALL_TMB:
+            tmb_compute_coefficients(&amp->tone_stack, &cfg->tmb,
+                pot(treble), pot(mid), pot(bass), sr);
+            break;
+        case TONE_STACK_VOX_CUT:
+            /* Voiced approximation of Top Boost + separate treble Cut,
+             * rather than pretending the bass control is modeled elsewhere. */
+            fx_biquad_lowshelf(&amp->tone_low, 180.0f, (bass - 0.5f) * 18.0f, sr);
+            fx_biquad_peak(&amp->tone_mid, 720.0f, (mid - 0.5f) * 12.0f, 0.8f, sr);
+            fx_biquad_highshelf(&amp->tone_high, 2400.0f, (treble - 0.5f) * 18.0f, sr);
+            fx_biquad_lowpass(&amp->tone_simple, 1200.0f * powf(15.0f, 1.0f - cut), 0.707f, sr);
+            break;
+        case TONE_STACK_BASS_ACTIVE: {
+            const bass_voicing_t *v = bass_voice(amp->type);
+            fx_biquad_lowshelf(&amp->tone_low, v->bass_hz, (bass - 0.5f) * 24.0f, sr);
+            fx_biquad_peak(&amp->tone_mid, v->mid_hz, (mid - 0.5f) * 24.0f, v->mid_q, sr);
+            fx_biquad_highshelf(&amp->tone_high, v->treble_hz, (treble - 0.5f) * 24.0f, sr);
             break;
         }
-
-        case TONE_STACK_VOX_CUT: {
-            /* Vox-style: bass/treble shelves + cut control */
-            float cut = amp->params[FX_AMP_PARAM_CUT];
-            float bass = amp->params[FX_AMP_PARAM_BASS];
-            float treble = amp->params[FX_AMP_PARAM_TREBLE];
-
-            /* If the CUT param hasn't been set, use TREBLE as cut
-             * (for backwards compatibility — the AC30 Top Boost's
-             * treble knob effectively works as a high-frequency cut) */
-            if (cut < 0.001f && treble > 0.001f) {
-                cut = 1.0f - treble;  /* invert: high treble = low cut */
-            }
-
-            vox_cut_compute(&amp->tone_simple, cut, bass, treble, sr);
-
-            /* Presence shelf */
-            float pres_db = (amp->params[FX_AMP_PARAM_PRESENCE] - 0.5f) * 16.0f;
-            fx_biquad_highshelf(&amp->presence_filter, cfg->presence_freq, pres_db, sr);
-            break;
-        }
-
         case TONE_STACK_TILT: {
-            /* Single Tone knob tilt EQ */
-            float tone = amp->params[FX_AMP_PARAM_TONE];
-            tilt_eq_compute(&amp->tone_simple, tone, sr);
-
-            /* Presence — less range since tilt already affects HF */
-            float pres_db = (tone - 0.5f) * 8.0f;
-            fx_biquad_highshelf(&amp->presence_filter, cfg->presence_freq, pres_db, sr);
+            /* Complementary shelves: real bass/treble seesaw, not a
+             * single high shelf mislabeled as tilt. */
+            const float tilt = (tone - 0.5f) * 18.0f;
+            fx_biquad_lowshelf(&amp->tone_low, 800.0f, -tilt, sr);
+            fx_biquad_highshelf(&amp->tone_high, 800.0f, tilt, sr);
             break;
         }
     }
-
-    /* Cache current values so we know when to recalculate */
-    if (cfg->tone_topology == TONE_STACK_TILT) {
-        amp->tone_cache[0] = amp->params[FX_AMP_PARAM_TONE];
-    } else {
-        amp->tone_cache[0] = amp->params[FX_AMP_PARAM_BASS];
-        amp->tone_cache[1] = amp->params[FX_AMP_PARAM_MID];
-        amp->tone_cache[2] = amp->params[FX_AMP_PARAM_TREBLE];
-        amp->tone_cache[3] = amp->params[FX_AMP_PARAM_PRESENCE];
-    }
+    fx_biquad_highshelf(&amp->presence_filter, cfg->presence_freq,
+        (presence - 0.5f) * 16.0f, sr);
+    amp->tone_cache[0] = bass;
+    amp->tone_cache[1] = mid;
+    amp->tone_cache[2] = treble;
+    amp->tone_cache[3] = presence;
+    amp->tone_cache[4] = cut;
+    amp->tone_cache[5] = tone;
     amp->tone_sr = sr;
 }
 
-static inline bool tone_params_changed(fx_amp_state_t *amp, float sr) {
+static inline bool tone_params_changed(const fx_amp_state_t *amp, float sr) {
     if (amp->tone_sr != sr) return true;
-    const amp_model_config_t *cfg = &amp_configs[amp->type];
-    if (cfg->tone_topology == TONE_STACK_TILT) {
-        return amp->tone_cache[0] != amp->params[FX_AMP_PARAM_TONE];
-    }
-    return amp->tone_cache[0] != amp->params[FX_AMP_PARAM_BASS] ||
-           amp->tone_cache[1] != amp->params[FX_AMP_PARAM_MID] ||
-           amp->tone_cache[2] != amp->params[FX_AMP_PARAM_TREBLE] ||
-           amp->tone_cache[3] != amp->params[FX_AMP_PARAM_PRESENCE];
+    const float *p = amp->smooth_params;
+    const float current[6] = {p[FX_AMP_PARAM_BASS], p[FX_AMP_PARAM_MID],
+        p[FX_AMP_PARAM_TREBLE], p[FX_AMP_PARAM_PRESENCE],
+        p[FX_AMP_PARAM_CUT], p[FX_AMP_PARAM_TONE]};
+    for (int i = 0; i < 6; ++i)
+        if (fabsf(amp->tone_cache[i] - current[i]) > 0.00005f) return true;
+    return false;
 }
 
 /* ── Init ─────────────────────────────────────────────────────── */
@@ -700,125 +748,182 @@ void fx_amp_init(fx_amp_state_t *amp, fx_amp_type_t type) {
     amp->power_envelope = 0.0f;
 }
 
+/* ── Dedicated bass DSP ────────────────────────────────────────── */
+
+/* The complementary split is deliberately formed as high = input - low.
+ * At unity wet gain the paths reconstruct without crossover combing or a
+ * delay mismatch. Only the upper band enters the preamp waveshaper.
+ * The final bass EQ and power stage act on the reunited signal; extreme
+ * Master/Bass settings can still saturate the low end, as intended.
+ * Gain is not a hidden low-end level control. */
+static inline float process_bass_sample(fx_amp_state_t *amp, float in,
+        float power_attack, float power_release, float sag_attack, float sag_release) {
+    const bass_voicing_t *v = bass_voice(amp->type);
+    const float *p = amp->smooth_params;
+    const float gain = p[FX_AMP_PARAM_GAIN];
+    const float master = p[FX_AMP_PARAM_MASTER];
+    const float volume = p[FX_AMP_PARAM_VOLUME];
+    float x = onepole_hp(in, &amp->bass_input_state, amp->bass_input_alpha);
+    const float low = onepole_lp(x, &amp->bass_split_state, amp->bass_split_alpha);
+    const float high = x - low;
+    const float drive = 1.0f + v->drive_range * gain * gain;
+    float dirty = high * drive;
+    switch (amp->type) {
+        case FX_AMP_HERITAGE_300:
+            dirty = waveshape_asym(dirty);
+            break;
+        case FX_AMP_SOLID_800:
+            dirty = bass_solid_shape(dirty);
+            break;
+        case FX_AMP_NORDIC_DRIVE:
+            dirty = waveshape_high_gain(dirty);
+            break;
+        default: break;
+    }
+    // Partial makeup: more gain produces more harmonics, without an
+    // unbounded output jump. Remove signal-dependent DC from dirty only.
+    dirty /= sqrtf(drive);
+    dirty = onepole_hp(dirty, &amp->bass_dirty_dc, amp->dc_alpha);
+    dirty = onepole_lp(dirty, &amp->bass_dirty_lp, amp->bass_dirty_alpha);
+    const float blend = v->blend_min + v->blend_range * gain;
+    x = low + high + blend * (dirty - high);
+
+    x = fx_biquad_process(&amp->tone_low, x);
+    x = fx_biquad_process(&amp->tone_mid, x);
+    x = fx_biquad_process(&amp->tone_high, x);
+    x = fx_biquad_process(&amp->presence_filter, x);
+
+    // Bass power stages deliberately have different headroom and sag.
+    // Solid and Nordic remain clean at ordinary DI levels; Heritage has
+    // a softer knee and noticeable supply compression when pushed.
+    x *= v->power_gain * master * (0.75f + master);
+    const float abs_x = fabsf(x);
+    const float env_coeff = abs_x > amp->power_envelope ? power_attack : power_release;
+    amp->power_envelope = env_coeff * amp->power_envelope + (1.0f - env_coeff) * abs_x;
+    const float threshold = amp_configs[amp->type].power_threshold;
+    if (amp->power_envelope > threshold)
+        x *= sqrtf(threshold / amp->power_envelope);
+    float target = 1.0f - fminf(amp->power_envelope, 1.5f) *
+        p[FX_AMP_PARAM_SAG] * v->sag_scale * 0.5f;
+    target = fminf(1.0f, fmaxf(0.3f, target));
+    const float sag_coeff = target < amp->sag_voltage ? sag_attack : sag_release;
+    amp->sag_voltage = sag_coeff * amp->sag_voltage + (1.0f - sag_coeff) * target;
+    x *= amp->sag_voltage;
+    if (amp->type == FX_AMP_HERITAGE_300) {
+        x = v->power_headroom * tanhf(x / v->power_headroom);
+    } else {
+        x = v->power_headroom * bass_solid_shape(x / v->power_headroom);
+    }
+    x = onepole_hp(x, &amp->power_dc_state, amp->dc_alpha);
+    x = onepole_lp(x, &amp->power_lp_state, amp->power_lp_alpha);
+    return isfinite(x) ? x * (2.0f * volume * volume) : 0.0f;
+}
+
 /* ── Process ──────────────────────────────────────────────────── */
 
+static inline float guitar_tone(fx_amp_state_t *amp,float x,tone_stack_topology_t topology) {
+    if(topology==TONE_STACK_FENDER_TMB||topology==TONE_STACK_MARSHALL_TMB)
+        return tone_stack_3rd_process(&amp->tone_stack,x);
+    x=fx_biquad_process(&amp->tone_low,x);
+    if(topology==TONE_STACK_VOX_CUT) x=fx_biquad_process(&amp->tone_mid,x);
+    return fx_biquad_process(&amp->tone_high,x);
+}
 void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
     const amp_model_config_t *cfg = &amp_configs[amp->type];
-
-    float gain_knob = amp->params[FX_AMP_PARAM_GAIN];
-    float master    = amp->params[FX_AMP_PARAM_MASTER];
-    float volume    = amp->params[FX_AMP_PARAM_VOLUME];
-    float sag_amount = amp->params[FX_AMP_PARAM_SAG];
-
-    /* DC blocker coefficient: highpass at ~10Hz */
-    float dc_coeff = 1.0f - (2.0f * (float)M_PI * 10.0f / sr);
-    if (dc_coeff < 0.9f) dc_coeff = 0.9f;
-
-    /* Recalculate tone stack if params changed (avoid per-sample trig) */
-    if (tone_params_changed(amp, sr)) {
+    const amp_voicing_t *voice = &voicing[amp->type];
+    const bool bass_amp = is_bass_amp(amp->type);
+    const guitar_voice_t *g = bass_amp ? NULL : &guitar_voices[amp->type];
+    if (amp->voicing_sr != sr) update_voicing(amp, sr);
+    if (amp->tone_sr != sr) {
+        /* Start a new instance directly at its requested settings; the
+         * adapter already crossfades amp-model / OS changes. */
+        memcpy(amp->smooth_params, amp->params, sizeof(amp->params));
         amp_update_tone_stack(amp, sr);
+        amp->tone_countdown = 0;
     }
+    const float param_alpha = -expm1f(-1.0f / (0.012f * sr));
+    const int control_interval = (int)fmaxf(1.0f, sr * 0.0005f);
+    const float power_attack = expf(-1.0f / (0.002f * sr));
+    const float power_release = expf(-1.0f / (0.050f * sr));
+    const float sag_attack = expf(-1.0f / ((g ? g->sag_attack_ms*.001f : .010f) * sr));
+    const float sag_release = expf(-1.0f / ((g ? g->sag_release_ms*.001f : .200f) * sr));
 
-    /* Power amp attack/release coefficients */
-    float power_attack  = expf(-1.0f / (0.002f * sr));  /* 2ms attack */
-    float power_release = expf(-1.0f / (0.050f * sr));  /* 50ms release */
-    /* Sag time constant — slower than compression */
-    float sag_attack  = expf(-1.0f / (0.010f * sr));    /* 10ms */
-    float sag_release = expf(-1.0f / (0.200f * sr));    /* 200ms (slow recovery = spongy) */
-
-    /* Determine tone stack processing mode */
-    int use_tmb = (cfg->tone_topology == TONE_STACK_FENDER_TMB ||
-                   cfg->tone_topology == TONE_STACK_MARSHALL_TMB);
-
-    for (int i = 0; i < n; i++) {
-        float x = buf[i];
-
-        /* ── Stage 1: Preamp gain stages ─────────────────────── */
-        for (int s = 0; s < cfg->num_stages; s++) {
-            float stage_gain = cfg->stage_gains[s] * (0.2f + gain_knob * 0.8f);
-            x = preamp_stage(x, stage_gain, cfg->shaper,
-                            &amp->dc_block_z1[s], dc_coeff);
+    for (int i = 0; i < n; ++i) {
+        /* Smooth at the actual processing rate, independent of host blocks.
+         * Tone matrix/biquads update at 2 kHz only while a control moves. */
+        for (int p = 0; p < FX_AMP_PARAM_COUNT; ++p) {
+            const float d = amp->params[p] - amp->smooth_params[p];
+            amp->smooth_params[p] += fabsf(d) < 0.000001f ? d : param_alpha * d;
         }
-
-        /* Safety clamp after preamp — prevent runaway before tone stack */
-        if (x > 4.0f) x = 4.0f;
-        if (x < -4.0f) x = -4.0f;
-
-        /* ── Stage 2: Tone stack ─────────────────────────────── */
-        if (use_tmb) {
-            /* Circuit-modeled 3rd-order TMB filter */
-            x = tone_stack_3rd_process(&amp->tone_stack, x);
-        } else {
-            /* Simple topology (Vox cut or tilt EQ) */
-            x = fx_biquad_process(&amp->tone_simple, x);
+        if (amp->tone_countdown <= 0) {
+            if (tone_params_changed(amp, sr)) amp_update_tone_stack(amp, sr);
+            amp->tone_countdown = control_interval;
         }
+        --amp->tone_countdown;
+        if (bass_amp) {
+            buf[i] = process_bass_sample(amp, buf[i], power_attack, power_release,
+                                        sag_attack, sag_release);
+            continue;
+        }
+        const float *p = amp->smooth_params;
+        const float gain = p[FX_AMP_PARAM_GAIN];
+        const float master = p[FX_AMP_PARAM_MASTER];
+        const float volume = p[FX_AMP_PARAM_VOLUME];
+        /* Guitar DI reference pad (~6–7 dB). No AGC, no hard input clip.
+         * Stages still respond to picking dynamics. */
+        float x=fx_biquad_process(&amp->guitar_pre_focus,buf[i]*g->input_pad);
+        const float bright=fx_biquad_process(&amp->guitar_bright,x);
+        x+=(bright-x)*(1.0f-gain);
+        const float first_drive=g->first_floor+(1.0f-g->first_floor)*gain*gain;
+        const float later_drive=g->later_floor+(1.0f-g->later_floor)*gain;
+        for(int s=0;s<cfg->num_stages;++s) {
+            const guitar_stage_t *stage=&g->stages[s];
+            x=onepole_hp(x,&amp->coupling_state[s],amp->coupling_alpha[s]);
+            x=guitar_shape(x*cfg->stage_gains[s]*(s==0?first_drive:later_drive),
+                           stage->knee,stage->bias,amp->stage_idle[s],amp->stage_slope[s],stage->shape);
+            x=onepole_hp(x,&amp->dc_block_z1[s],amp->dc_alpha);
+            x=onepole_lp(x,&amp->stage_lp_state[s],amp->stage_lp_alpha[s]);
+            if(s==g->tone_after) x=guitar_tone(amp,x,cfg->tone_topology);
+        }
+        if(cfg->tone_topology==TONE_STACK_VOX_CUT)
+            x=fx_biquad_process(&amp->tone_simple,x);
+        x=fx_biquad_process(&amp->guitar_post_focus,x);
+        x=fx_biquad_process(&amp->presence_filter,x);
 
-        /* Safety clamp after tone stack */
-        if (x > 10.0f) x = 10.0f;
-        if (x < -10.0f) x = -10.0f;
-        /* Presence is always a separate shelf (negative feedback network) */
-        x = fx_biquad_process(&amp->presence_filter, x);
-
-        /* ── Eclipse Drone: Harmonic feedback sustain ────────── */
         if (amp->type == FX_AMP_ECLIPSE_DRONE) {
-            float fb = amp->params[FX_AMP_PARAM_FEEDBACK];
-            if (fb > 0.01f) {
-                /* Feed back a heavily limited version of previous output.
-                 * Use low feedback gain to prevent runaway oscillation.
-                 * The tanh on both input and output keeps it bounded. */
-                float fb_signal = tanhf(amp->feedback_z1) * fb * 0.25f;
-                x += fb_signal;
-                x = tanhf(x);  /* hard limit the result */
-                amp->feedback_z1 = x * 0.9f;  /* decay feedback to prevent buildup */
-            }
+            const float fb = p[FX_AMP_PARAM_FEEDBACK];
+            x += tanhf(amp->feedback_z1) * fb * 0.25f;
+            amp->feedback_z1 = tanhf(x) * 0.9f;
         }
 
-        /* ── Stage 3: Power amp ──────────────────────────────── */
+        /* Master now drives the nonlinear power stage, rather than only
+         * multiplying its output. Volume remains the post-power output trim.
+         * This is a reduced virtual-analog model, not an output transformer
+         * or complete negative-feedback circuit simulation. */
+        x *= g->recovery * voice->power_drive * master * (0.5f + 1.5f * master);
+        const float abs_x = fabsf(x);
+        const float env_coeff = abs_x > amp->power_envelope ? power_attack : power_release;
+        amp->power_envelope = env_coeff * amp->power_envelope + (1.0f - env_coeff) * abs_x;
+        const float threshold = cfg->power_threshold;
+        if (amp->power_envelope > threshold)
+            x *= sqrtf(threshold / amp->power_envelope);
 
-        /* Envelope follower for compression */
-        float abs_x = fabsf(x);
-        if (abs_x > amp->power_envelope)
-            amp->power_envelope = power_attack * amp->power_envelope +
-                                  (1.0f - power_attack) * abs_x;
-        else
-            amp->power_envelope = power_release * amp->power_envelope +
-                                  (1.0f - power_release) * abs_x;
-
-        /* Soft compression above threshold */
-        float threshold = cfg->power_threshold;
-        if (amp->power_envelope > threshold && threshold > 0.0f) {
-            float over = amp->power_envelope / threshold;
-            /* Gentle 2:1 ratio compression */
-            float reduction = 1.0f / sqrtf(over);
-            x *= reduction;
-        }
-
-        /* Wyldtone MIT-derived fix: compare target supply voltage against
-         * current supply voltage, NOT envelope load against supply voltage.
-         * The upstream comparison often prevents sag from engaging at all.
-         * 10ms droop and 200ms recovery approximate tube-amp supply sag.
-         * With Sag at zero the supply smoothly returns to unity. */
-        float load = amp->power_envelope;
-        float target_voltage = 1.0f - fminf(load, 1.5f) * sag_amount * 0.5f;
-        if (target_voltage < 0.3f) target_voltage = 0.3f;
-        if (target_voltage > 1.0f) target_voltage = 1.0f;
-        float sag_coeff = target_voltage < amp->sag_voltage ? sag_attack : sag_release;
-        amp->sag_voltage = sag_coeff * amp->sag_voltage +
-                           (1.0f - sag_coeff) * target_voltage;
-        x *= amp->sag_voltage;
-
-        /* Master volume + output volume.
-         * Makeup gain compensates for waveshaper compression.
-         * Quadratic taper for natural feel. */
-        float mv = master * master;
-        float vv = volume * volume;
-        /* TMB tone stacks are passive and attenuate ~10-15dB at noon.
-         * Vox cut control and tilt EQ are less lossy but still need makeup.
-         * All amps should produce similar output levels at noon settings. */
-        float makeup = use_tmb ? 12.0f : 8.0f;
-        x *= mv * vv * makeup;
-
-        buf[i] = x;
+        float target_voltage = 1.0f - fminf(amp->power_envelope, 1.5f) *
+            p[FX_AMP_PARAM_SAG] * g->sag_scale * 0.5f;
+        target_voltage = fminf(1.0f, fmaxf(0.3f, target_voltage));
+        const float sag_coeff = target_voltage < amp->sag_voltage ? sag_attack : sag_release;
+        amp->sag_voltage = sag_coeff * amp->sag_voltage + (1.0f - sag_coeff) * target_voltage;
+        x = guitar_shape(x * amp->sag_voltage / g->power_knee, 1.0f, 0.0f,
+                         0.0f, 1.0f, g->power_shape);
+        x = onepole_hp(x, &amp->power_dc_state, amp->dc_alpha);
+        x = onepole_lp(x, &amp->power_lp_state, amp->power_lp_alpha);
+        /* Fixed post-power calibration leaves headroom for cabinet IRs and
+         * the host. Previously full Volume added +6 dB after tanh, so
+         * downstream converters could clip even when the amp itself was
+         * numerically stable. A linear trim is easier to set by ear.
+         * Do not add a limiter or normalize the player's dynamics.
+         * Bass voicings retain their separate calibrated output path. */
+        buf[i] = isfinite(x) ? x * (0.45f * volume) : 0.0f;
     }
 }
 
@@ -837,6 +942,9 @@ static const char *amp_type_names[FX_AMP_COUNT] = {
     "Solar Monolith",
     "Eclipse Drone",
     "Emerald Ratrod Deluxe",
+    "Heritage 300 (Bass)",
+    "Solid 800 (Bass)",
+    "Nordic Drive (Bass)",
 };
 
 static const char *amp_param_names[FX_AMP_PARAM_COUNT] = {
@@ -859,6 +967,9 @@ int fx_amp_get_param_count(fx_amp_type_t type) {
         case FX_AMP_SOLAR_MONOLITH:     return 6;
         case FX_AMP_ECLIPSE_DRONE:      return 6;
         case FX_AMP_EMERALD_DELUXE:     return 7;
+        case FX_AMP_HERITAGE_300:       return 8;
+        case FX_AMP_SOLID_800:          return 8;
+        case FX_AMP_NORDIC_DRIVE:       return 8;
         default: return 0;
     }
 }
