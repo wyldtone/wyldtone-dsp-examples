@@ -38,7 +38,7 @@ WAP stereo bus ABI. Audio-thread processing performs no allocations.
 The other fixed host-visible normalized parameters are `Gain`, `Volume`,
 `Bass`, `Mid`, `Treble`, `Presence`, `Sag`, `Master`, `Cut`,
 `Tone`, `Feedback` and the appended **Oversampling** Choice (Off / 2x / 4x).
-All 13 parameter IDs/indices, the stable plugin ID and the original model choice indices (0–11) remain unchanged. The model choice range is now 0–14; normalized ABI values differ, so use integer choice indices and exact version resolution rather than reusing old normalized automation. Existing 1x oversampling default is retained.
+The previous 13 parameter IDs/indices, stable plugin ID and original model choice indices (0–11) remain unchanged. Version 0.2.1 appends Input Trim at index 13 (-18 to +6 dB, default 0 dB). The model choice range is now 0–14; normalized ABI values differ, so use integer choice indices and exact version resolution rather than reusing old normalized automation. Existing 1x oversampling default is retained.
 
 
 **Model-specific parameters:** Cut affects Essex Chime, Tone affects Citrus
@@ -130,6 +130,46 @@ prove the original DI sounds good; repeat the reported listening test with
 the same input and settings. External cabinet IRs, host gain or later
 effects can still exceed full scale.
 
+## Guitar voicing revision 0.2.1
+
+The previous guitar paths still used the same shaper for all stages in an
+amp and similar gain/coupling and power-stage parameters between models.
+This listening candidate adds independently voiced per-stage filters,
+saturation knees and biases, and three smooth nonlinear shapes. The main
+tone stack moves between stages for some clean/low-wattage voicings; the
+fixed pre/post focus and bright-cap approximation are model-specific.
+Power-stage knee, supply sag amount and time constants vary by model.
+
+| Model | Intended character (not measured hardware fidelity) |
+| --- | --- |
+| Fullerton Clean | early tone stack, clear headroom and bright attack |
+| British Crunch | broad mids and gradual asymmetric breakup |
+| Southwest Lead | fuller low end, scooped mids, darker softer saturation |
+| Essex Chime | bright upper mids, post-gain treble cut |
+| Tweed Blues | loose low mids, early power breakup |
+| Meridian High Gain | tight filtered lows, aggressive upper mids, stiff power |
+| Citrus Roar | dark thick low-mid drive |
+| Citrus Terror | raw small-amp breakup with interstage tilt |
+| Regent 800 | cutting upper mids, tight punch |
+| Solar Monolith | extended low end and relatively clean headroom |
+| Eclipse Drone | dark, saturated sustained low-mid sound |
+| Emerald Ratrod Deluxe | clean front stage, diode-like middle and tube recovery |
+
+Guitar input now includes a fixed internal DI reference pad (~6–7 dB).
+Input Trim is an optional smoothed pre-DSP level control in dB, shared
+across stereo channels and applied before oversampling. At default 0 dB
+the bass DSP path is unchanged. No AGC or output limiter is added.
+The original clean DI sample and exact graph settings were not provided;
+a hot source or a later IR, trim or host output gain can still cause
+full-scale overruns. To locate clipping, compare input, Amp output
+(Cabinet bypassed) and Cabinet output with host gain at unity.
+Test new WAP version 0.2.1 explicitly.
+
+Regression tests quantify gain-independent spectral and harmonic differences
+between similar guitar models and run hot-signal gain sweeps after actual
+WAP oversampling including maximum Input Trim. These are engineering
+acceptance checks, not subjective sound approval.
+
 ## Original Wyldtone bass voicings
 
 These are deliberately different DSP paths, not renamed guitar amps or
@@ -180,7 +220,7 @@ git pull --ff-only
 powershell -ExecutionPolicy Bypass -File .\scripts\build-cloud-amp.ps1
 ```
 
-The script compiles and validates **Amp Collection v0.2.0**, verifies the
+The script compiles and validates **Amp Collection v0.2.1**, verifies the
 MIT and Apache-2.0 license texts **byte-for-byte inside the WAP**, checks
 the WAP manifest and prints a SHA-256 digest. It creates
 `artifacts/Amp-Collection.wap`.

@@ -90,7 +90,7 @@ jobs:
               assert manifest["format_version"] == 1
               assert plugin["id"] == "com.wyldtone.0xfx.amp-collection"
               assert plugin["name"] == "Amp Collection"
-              assert plugin["version"] == "0.2.0"
+              assert plugin["version"] == "0.2.1"
               assert plugin["category"] == "Amp"
               assert plugin["license"]["expression"] == "Apache-2.0 AND MIT"
               notices = plugin["license"]["notices"]

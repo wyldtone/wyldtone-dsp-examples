@@ -2,7 +2,7 @@
   "id": "com.wyldtone.0xfx.amp-collection",
   "name": "Amp Collection",
   "manufacturer": "Wyldtone",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "category": "Amp",
   "description": "15 algorithmic amp voicings: 12 revised models based on the MIT-licensed 0xFX DSP by Dan Michael and 3 original Wyldtone bass amps with split-band saturation, dynamic power stages and oversampling; no cabinet IR included.",
   "license": {
