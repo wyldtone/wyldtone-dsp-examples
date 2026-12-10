@@ -40,15 +40,20 @@ constexpr Spec kParameters[] = {
     {"tone",     "Tone",      "",   FX_AMP_PARAM_TONE,    0.5f},
     {"feedback", "Feedback",  "",   FX_AMP_PARAM_FEEDBACK,0.0f},
     // Append only: old parameter IDs and indexes must remain stable for presets.
-    {"oversampling", "Oversampling", "", FX_AMP_PARAM_COUNT, 0.0f}
+    {"oversampling", "Oversampling", "", FX_AMP_PARAM_COUNT, 0.0f},
+    {"input_trim", "Input Trim", "dB", FX_AMP_PARAM_COUNT, 0.75f}
 };
 constexpr int kParameterCount = sizeof(kParameters) / sizeof(kParameters[0]);
 constexpr int kOversamplingIndex = 12;
+constexpr int kInputTrimIndex = 13;
+constexpr float kTrimMin = -18.0f, kTrimMax = 6.0f;
 constexpr int kMaxFactor = 4;
 
 float audio[kMaxAudioFloats] = {};
 float block[2][kChunkFrames] = {};
 float previousBlock[2][kChunkFrames] = {};
+float trimBlock[kChunkFrames] = {};
+float trimSmooth = 1.0f;
 float expanded[kChunkFrames * kMaxFactor] = {};
 float intermediate[kChunkFrames * 2] = {};
 amp_os::State oversamplers[2] = {};
@@ -150,14 +155,21 @@ void processInterleaved(const float* input, float* output, int32_t frames, int c
     if (!initialized || !input || !output || frames <= 0 ||
         (channels != 1 && channels != 2)) return;
     updateParameters();
+    const float trimTarget=std::pow(10.0f,(kTrimMin+(kTrimMax-kTrimMin)*values[kInputTrimIndex])/20.0f);
+    const float trimAlpha=-std::expm1(-1.0f/(0.012f*sampleRate));
     int offset = 0;
     while (offset < frames) {
         const int chunk = std::min(kChunkFrames, frames - offset);
         const bool fading = fadeFramesLeft > 0;
+        for (int f=0;f<chunk;++f) {
+            trimSmooth += trimAlpha*(trimTarget-trimSmooth);
+            trimBlock[f]=trimSmooth;
+        }
         for (int c = 0; c < channels; ++c) {
             for (int f = 0; f < chunk; ++f) {
                 const float x = input[(offset + f) * channels + c];
-                const float safe = std::isfinite(x) ? x : 0.0f;
+                const float scaled=x*trimBlock[f];
+                const float safe = std::isfinite(scaled) ? scaled : 0.0f;
                 block[c][f] = safe;
                 if (fading) previousBlock[c][f] = safe;
             }
@@ -197,6 +209,7 @@ void plugin_init(int32_t rate, int32_t channels, int32_t /*blockFrames*/) {
         oldOversamplers[c] = amp_os::State{};
     }
     fadeFramesLeft = 0;
+    trimSmooth = 1.0f;
     initialized = true;
     pending.store(0, std::memory_order_relaxed);
 }
@@ -239,12 +252,12 @@ int32_t plugin_parameter_name(int32_t index, int32_t dest, int32_t cap) {
 int32_t plugin_parameter_label(int32_t index, int32_t dest, int32_t cap) {
     return validParam(index) ? copyText(kParameters[index].unit, dest, cap) : 0;
 }
-float plugin_parameter_min(int32_t /*index*/) { return 0.0f; }
-float plugin_parameter_max(int32_t index) { return index == 0 ? static_cast<float>(kModelCount - 1) : index == kOversamplingIndex ? 2.0f : 1.0f; }
+float plugin_parameter_min(int32_t index) { return index == kInputTrimIndex ? kTrimMin : 0.0f; }
+float plugin_parameter_max(int32_t index) { return index == kInputTrimIndex ? kTrimMax : index == 0 ? static_cast<float>(kModelCount - 1) : index == kOversamplingIndex ? 2.0f : 1.0f; }
 float plugin_parameter_default(int32_t index) {
-    return validParam(index) ? kParameters[index].initial * (index == 0 ? static_cast<float>(kModelCount - 1) : index == kOversamplingIndex ? 2.0f : 1.0f) : 0.0f;
+    return validParam(index) ? plugin_parameter_min(index) + kParameters[index].initial * (plugin_parameter_max(index) - plugin_parameter_min(index)) : 0.0f;
 }
-float plugin_parameter_step(int32_t index) { return (index == 0 || index == kOversamplingIndex) ? 1.0f : 0.01f; }
+float plugin_parameter_step(int32_t index) { return index == kInputTrimIndex ? 0.5f : (index == 0 || index == kOversamplingIndex) ? 1.0f : 0.01f; }
 int32_t plugin_parameter_flags(int32_t index) {
     if (!validParam(index)) return 0;
     return (index == 0 || index == kOversamplingIndex) ? (1 | 8) : 1; // Choice / automatable

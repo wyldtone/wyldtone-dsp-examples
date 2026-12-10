@@ -19,6 +19,8 @@ int32_t plugin_parameter_count();
 int32_t plugin_parameter_flags(int32_t index);
 float plugin_parameter_get(int32_t index);
 float plugin_parameter_max(int32_t index);
+float plugin_parameter_min(int32_t index);
+float plugin_parameter_default(int32_t index);
 void plugin_parameter_set(int32_t index, float value);
 int32_t plugin_parameter_choice(int32_t param, int32_t choice, int32_t dst, int32_t capacity);
 int32_t plugin_pending_events();
@@ -30,7 +32,9 @@ int main() {
     constexpr int channels = 2;
     constexpr float pi = 3.14159265358979323846f;
     plugin_init(48000, channels, frames);
-    assert(plugin_parameter_count() == 13);
+    assert(plugin_parameter_count() == 14);
+    assert(plugin_parameter_min(13) == -18.0f && plugin_parameter_max(13) == 6.0f);
+    assert(plugin_parameter_default(13) == 0.0f && plugin_parameter_get(13) == 0.75f);
     assert(plugin_parameter_max(0) == FX_AMP_COUNT - 1);
     assert(std::strcmp(fx_amp_get_type_name(FX_AMP_HERITAGE_300), "Heritage 300 (Bass)") == 0);
     assert(std::strcmp(fx_amp_get_type_name(FX_AMP_SOLID_800), "Solid 800 (Bass)") == 0);
@@ -145,6 +149,27 @@ int main() {
             }
         }
     }
+    // Input trim is applied ahead of all nonlinear stages; at a quiet
+    // level, changing from 0 to -12 dB must reduce output approximately
+    // proportionally. Both stereo channels share the smoothed trim law.
+    auto trimLevel=[&](float trim){
+        plugin_init(48000,channels,frames);
+        plugin_parameter_set(1,0.25f);
+        plugin_parameter_set(13,trim);
+        double e=0; int n=0;
+        for(int pass=0;pass<70;++pass){
+            for(int i=0;i<frames;++i){
+                const float x=.015f*std::sin(2*pi*440*(pass*frames+i)/48000.0f);
+                samples[2*i]=x;samples[2*i+1]=x;
+            }
+            plugin_process(plugin_buffer_ptr(),frames*channels);
+            if(pass>=60)for(int i=0;i<frames*channels;++i){e+=samples[i]*samples[i];++n;}
+        }
+        return std::sqrt(e/n);
+    };
+    const double trimUnity=trimLevel(.75f), trimDown=trimLevel(.25f);
+    assert(trimUnity>1e-5 && trimDown/trimUnity>.22 && trimDown/trimUnity<.29);
+
     // Verify headroom *after* the real WAP adapter and its FIR filters,
     // where oversampling/downsampling can otherwise introduce extra peaks.
     for (int rate : {44100, 48000, 96000}) {
@@ -156,6 +181,7 @@ int main() {
                 plugin_parameter_set(2,1.0f); // Maximum Volume
                 plugin_parameter_set(8,1.0f); // Maximum Master
                 plugin_parameter_set(12,float(os)/2.0f);
+                plugin_parameter_set(13,1.0f); // worst-case +6 dB input trim
                 double peak=0.0, final_energy=0.0;
                 int final_count=0;
                 const int passes=128;
