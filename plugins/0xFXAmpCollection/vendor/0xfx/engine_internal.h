@@ -75,6 +75,9 @@ typedef struct {
     float coupling_alpha[AMP_MAX_PREAMP_STAGES], stage_lp_alpha[AMP_MAX_PREAMP_STAGES];
     float power_dc_state, power_lp_state, power_lp_alpha, dc_alpha, voicing_sr;
     float smooth_params[FX_AMP_PARAM_COUNT];
+    // Guitar stage-specific plate bias and pre/post voicing.
+    float stage_idle[AMP_MAX_PREAMP_STAGES], stage_slope[AMP_MAX_PREAMP_STAGES];
+    fx_biquad_t guitar_pre_focus, guitar_post_focus, guitar_bright;
     // Dedicated bass path: complementary split, dirty-band voicing, power.
     float bass_input_state, bass_split_state, bass_dirty_dc, bass_dirty_lp;
     float bass_input_alpha, bass_split_alpha, bass_dirty_alpha;

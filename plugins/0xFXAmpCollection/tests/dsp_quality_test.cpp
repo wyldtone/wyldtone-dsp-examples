@@ -168,6 +168,37 @@ int main() {
         assert(treble_boost.fundamental > treble_cut.fundamental*2);
     }
 
+    // Loudness-independent guitar fingerprints: ratios and harmonic
+    // content rather than comparing absolute output volume alone.
+    struct Fingerprint { double low,mid,high,thd; };
+    std::array<Fingerprint,FX_AMP_HERITAGE_300> fingerprints{};
+    for(int m=0;m<FX_AMP_HERITAGE_300;++m) {
+        const auto model=static_cast<fx_amp_type_t>(m);
+        auto probe=[&](int hz,float amplitude) {
+            return bass_measure(model,48000,hz,.65f,amplitude);
+        };
+        const double ref=probe(440,.035f).fundamental;
+        auto relative=[&](int hz){return 20*std::log10(probe(hz,.035f).fundamental/ref);};
+        const auto dirty=probe(440,.24f);
+        fingerprints[m]={relative(100),relative(1000),relative(3000),dirty.thd};
+        const auto v=fingerprints[m];
+        std::printf("Guitar voice %s: 100/440 %.2f dB; 1k/440 %.2f dB; 3k/440 %.2f dB; THD %.2f%%\n",
+            fx_amp_get_type_name(model),v.low,v.mid,v.high,v.thd*100);
+    }
+    auto separated=[&](int a,int b){
+        const auto x=fingerprints[a],y=fingerprints[b];
+        const double tonal=std::max({std::abs(x.low-y.low),std::abs(x.mid-y.mid),std::abs(x.high-y.high)});
+        const double harmonic=std::abs(x.thd-y.thd);
+        assert(tonal>2.0 || harmonic>.035);
+    };
+    separated(FX_AMP_SOUTHWEST_LEAD,FX_AMP_MERIDIAN_HIGH_GAIN);
+    separated(FX_AMP_BRIT_CRUNCH,FX_AMP_REGENT_800);
+    separated(FX_AMP_FULLERTON_CLEAN,FX_AMP_TWEED_BLUES);
+    separated(FX_AMP_SOLAR_MONOLITH,FX_AMP_ECLIPSE_DRONE);
+    separated(FX_AMP_CITRUS_ROAR,FX_AMP_CITRUS_TERROR);
+    const auto sw=fingerprints[FX_AMP_SOUTHWEST_LEAD], me=fingerprints[FX_AMP_MERIDIAN_HIGH_GAIN];
+    assert(me.low-me.mid < sw.low-sw.mid-2.0);
+
     // The reported guitar problem occurred while sweeping Gain to 100%.
     // Exercise realistic polyphonic, decaying transients and a very hot
     // input instead of only a steady high-frequency sine. Check output

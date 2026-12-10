@@ -405,6 +405,133 @@ static inline float bass_solid_shape(float x) {
     return x / sqrtf(1.0f + x * x);
 }
 
+/* Original circuit-inspired voicings, not measured hardware replicas.
+ * Each stage has its own coupling, bandwidth, knee and saturation law.
+ * Tone-stack placement, pre-emphasis and power response vary by amp.
+ */
+typedef enum { G_TUBE, G_ROUND, G_DIODE } guitar_shape_t;
+typedef struct { float hp,lp,knee,bias; guitar_shape_t shape; } guitar_stage_t;
+typedef struct {
+    float input_pad, first_floor, later_floor;
+    int tone_after;
+    guitar_stage_t stages[AMP_MAX_PREAMP_STAGES];
+    float pre_hz,pre_db,pre_q,post_hz,post_db,post_q,bright_hz,bright_db;
+    float recovery,power_knee,sag_scale,sag_attack_ms,sag_release_ms;
+    guitar_shape_t power_shape;
+} guitar_voice_t;
+#define TUBE(h,l,k,b) {h,l,k,b,G_TUBE}
+#define ROUND(h,l,k) {h,l,k,0,G_ROUND}
+#define DIODE(h,l,k) {h,l,k,0,G_DIODE}
+static const guitar_voice_t guitar_voices[FX_AMP_HERITAGE_300] = {
+    /* Fullerton: early passive EQ, spacious clean headroom, bright attack. */
+    [FX_AMP_FULLERTON_CLEAN] = {
+        .input_pad=.50f,.first_floor=.32f,.later_floor=.82f,.tone_after=0,
+        .stages={ROUND(26,15500,1.8f),TUBE(22,14000,1.45f,.08f)},
+        .pre_hz=2200,.pre_db=1.5f,.pre_q=.65f,.post_hz=700,.post_db=-1.5f,.post_q=.65f,
+        .bright_hz=2800,.bright_db=2.5f,
+        .recovery=4.5f,.power_knee=1.25f,.sag_scale=.42f,.sag_attack_ms=15,.sag_release_ms=140,.power_shape=G_ROUND,
+    },
+    /* British Crunch: broad midrange and progressive asymmetric breakup. */
+    [FX_AMP_BRIT_CRUNCH] = {
+        .input_pad=.50f,.first_floor=.18f,.later_floor=.68f,.tone_after=2,
+        .stages={TUBE(48,14000,1.25f,.16f),TUBE(72,9800,.86f,-.21f),ROUND(48,8500,1.35f)},
+        .pre_hz=780,.pre_db=3.0f,.pre_q=.75f,.post_hz=950,.post_db=3.0f,.post_q=.85f,
+        .bright_hz=2100,.bright_db=3.0f,
+        .recovery=4.1f,.power_knee=.72f,.sag_scale=.70f,.sag_attack_ms=10,.sag_release_ms=190,.power_shape=G_TUBE,
+    },
+    /* Southwest: fuller lows, hollow mids, dark recovery and softer sag. */
+    [FX_AMP_SOUTHWEST_LEAD] = {
+        .input_pad=.44f,.first_floor=.13f,.later_floor=.62f,.tone_after=3,
+        .stages={TUBE(42,13000,1.15f,.12f),TUBE(72,7800,.84f,-.22f),
+                 TUBE(90,6500,.80f,.30f),ROUND(36,10500,1.45f)},
+        .pre_hz=180,.pre_db=1.5f,.pre_q=.75f,.post_hz=650,.post_db=-4.5f,.post_q=.90f,
+        .bright_hz=2200,.bright_db=.8f,
+        .recovery=3.8f,.power_knee=.94f,.sag_scale=.90f,.sag_attack_ms=13,.sag_release_ms=240,.power_shape=G_TUBE,
+    },
+    /* Essex: bright upper mids, tone stack between the two gain stages. */
+    [FX_AMP_ESSEX_CHIME] = {
+        .input_pad=.50f,.first_floor=.26f,.later_floor=.78f,.tone_after=0,
+        .stages={TUBE(42,17000,1.32f,.11f),TUBE(38,14500,.90f,-.13f)},
+        .pre_hz=2700,.pre_db=3.8f,.pre_q=.85f,.post_hz=1550,.post_db=1.8f,.post_q=.85f,
+        .bright_hz=2300,.bright_db=3.0f,
+        .recovery=1.45f,.power_knee=.72f,.sag_scale=.76f,.sag_attack_ms=8,.sag_release_ms=175,.power_shape=G_TUBE,
+    },
+    /* Tweed: loose lows and early, softer power breakup. */
+    [FX_AMP_TWEED_BLUES] = {
+        .input_pad=.50f,.first_floor=.25f,.later_floor=.76f,.tone_after=0,
+        .stages={TUBE(21,10500,1.15f,.20f),TUBE(24,8200,.78f,-.25f)},
+        .pre_hz=280,.pre_db=2.0f,.pre_q=.80f,.post_hz=440,.post_db=3.2f,.post_q=.75f,
+        .bright_hz=1900,.bright_db=.4f,
+        .recovery=4.6f,.power_knee=.58f,.sag_scale=1.0f,.sag_attack_ms=14,.sag_release_ms=230,.power_shape=G_TUBE,
+    },
+    /* Meridian: tighten lows BEFORE clipping, upper-mid aggression,
+     * alternating sharp/smooth stages and a stiff power supply. */
+    [FX_AMP_MERIDIAN_HIGH_GAIN] = {
+        .input_pad=.44f,.first_floor=.12f,.later_floor=.66f,.tone_after=3,
+        .stages={TUBE(92,15500,1.10f,.12f),TUBE(145,11500,.68f,-.30f),
+                 TUBE(170,9500,.70f,.17f),ROUND(68,13000,1.40f)},
+        .pre_hz=1100,.pre_db=4.0f,.pre_q=.80f,.post_hz=1400,.post_db=3.5f,.post_q=.95f,
+        .bright_hz=2500,.bright_db=2.8f,
+        .recovery=3.8f,.power_knee=1.20f,.sag_scale=.24f,.sag_attack_ms=5,.sag_release_ms=85,.power_shape=G_ROUND,
+    },
+    /* Citrus Roar: thick low mids, darker clipping bandwidth. */
+    [FX_AMP_CITRUS_ROAR] = {
+        .input_pad=.50f,.first_floor=.18f,.later_floor=.64f,.tone_after=2,
+        .stages={TUBE(30,10000,1.12f,.18f),TUBE(38,6800,.70f,-.28f),ROUND(32,7200,1.20f)},
+        .pre_hz=340,.pre_db=4.0f,.pre_q=.72f,.post_hz=520,.post_db=3.5f,.post_q=.85f,
+        .bright_hz=1800,.bright_db=0,
+        .recovery=4.1f,.power_knee=.70f,.sag_scale=.72f,.sag_attack_ms=10,.sag_release_ms=205,.power_shape=G_TUBE,
+    },
+    /* Citrus Terror: simpler interstage tilt and lively power breakup. */
+    [FX_AMP_CITRUS_TERROR] = {
+        .input_pad=.50f,.first_floor=.20f,.later_floor=.70f,.tone_after=0,
+        .stages={TUBE(55,12000,1.0f,.24f),TUBE(65,9500,.67f,-.18f)},
+        .pre_hz=900,.pre_db=2.8f,.pre_q=.85f,.post_hz=1700,.post_db=1.7f,.post_q=.85f,
+        .bright_hz=1900,.bright_db=1.0f,
+        .recovery=1.55f,.power_knee=.53f,.sag_scale=.85f,.sag_attack_ms=7,.sag_release_ms=160,.power_shape=G_TUBE,
+    },
+    /* Regent: tight lows, sharper upper mids, less supply droop. */
+    [FX_AMP_REGENT_800] = {
+        .input_pad=.48f,.first_floor=.14f,.later_floor=.70f,.tone_after=1,
+        .stages={TUBE(72,15500,1.2f,.12f),TUBE(110,12000,.70f,-.32f)},
+        .pre_hz=1250,.pre_db=4.0f,.pre_q=.90f,.post_hz=1850,.post_db=3.0f,.post_q=.95f,
+        .bright_hz=2400,.bright_db=3.2f,
+        .recovery=4.0f,.power_knee=.88f,.sag_scale=.40f,.sag_attack_ms=7,.sag_release_ms=120,.power_shape=G_TUBE,
+    },
+    /* Solar: large, relatively clean iron, low fundamentals and dynamics. */
+    [FX_AMP_SOLAR_MONOLITH] = {
+        .input_pad=.50f,.first_floor=.33f,.later_floor=.85f,.tone_after=0,
+        .stages={ROUND(16,15500,1.9f),ROUND(14,15000,1.65f)},
+        .pre_hz=140,.pre_db=2.4f,.pre_q=.80f,.post_hz=260,.post_db=2.0f,.post_q=.75f,
+        .bright_hz=2500,.bright_db=.3f,
+        .recovery=4.6f,.power_knee=1.50f,.sag_scale=.20f,.sag_attack_ms=15,.sag_release_ms=120,.power_shape=G_ROUND,
+    },
+    /* Eclipse: dark asymmetric clipping, slow sag and power saturation. */
+    [FX_AMP_ECLIPSE_DRONE] = {
+        .input_pad=.50f,.first_floor=.23f,.later_floor=.75f,.tone_after=1,
+        .stages={TUBE(14,7600,.82f,.24f),TUBE(18,5800,.58f,-.28f)},
+        .pre_hz=150,.pre_db=4.2f,.pre_q=.80f,.post_hz=280,.post_db=4.5f,.post_q=.85f,
+        .bright_hz=2000,.bright_db=0,
+        .recovery=4.3f,.power_knee=.65f,.sag_scale=.95f,.sag_attack_ms=18,.sag_release_ms=260,.power_shape=G_TUBE,
+    },
+    /* Emerald: clean front stage, diode-like middle and tube recovery. */
+    [FX_AMP_EMERALD_DELUXE] = {
+        .input_pad=.50f,.first_floor=.20f,.later_floor=.66f,.tone_after=2,
+        .stages={ROUND(32,15000,1.5f),DIODE(58,9500,.58f),TUBE(40,13500,1.40f,.10f)},
+        .pre_hz=680,.pre_db=1.2f,.pre_q=.85f,.post_hz=2400,.post_db=2.0f,.post_q=.80f,
+        .bright_hz=2600,.bright_db=1.5f,
+        .recovery=4.0f,.power_knee=1.05f,.sag_scale=.48f,.sag_attack_ms=12,.sag_release_ms=150,.power_shape=G_ROUND,
+    },
+};
+#undef TUBE
+#undef ROUND
+#undef DIODE
+static inline float guitar_shape(float x,float knee,float bias,float idle,float slope,guitar_shape_t shape) {
+    const float z=x/knee;
+    if(shape==G_ROUND) return x/sqrtf(1.0f+z*z);
+    if(shape==G_DIODE) return x/(1.0f+fabsf(z));
+    return knee*(tanhf(z+bias)-idle)*slope;
+}
 static void update_voicing(fx_amp_state_t *amp, float sr) {
     const amp_voicing_t *v = &voicing[amp->type];
     for (int s = 0; s < AMP_MAX_PREAMP_STAGES; ++s) {
@@ -420,6 +547,19 @@ static void update_voicing(fx_amp_state_t *amp, float sr) {
         amp->bass_split_alpha = pole_alpha(b->split_hz, sr);
         amp->bass_dirty_alpha = pole_alpha(b->dirty_lp_hz, sr);
         amp->dc_alpha = pole_alpha(4.0f, sr);
+    }
+    if (!is_bass_amp(amp->type)) {
+        const guitar_voice_t *g=&guitar_voices[amp->type];
+        for (int s=0;s<amp_configs[amp->type].num_stages;++s) {
+            const guitar_stage_t *stage=&g->stages[s];
+            amp->coupling_alpha[s]=pole_alpha(stage->hp,sr);
+            amp->stage_lp_alpha[s]=pole_alpha(stage->lp,sr);
+            amp->stage_idle[s]=tanhf(stage->bias);
+            amp->stage_slope[s]=1.0f/(1.0f-amp->stage_idle[s]*amp->stage_idle[s]);
+        }
+        fx_biquad_peak(&amp->guitar_pre_focus,g->pre_hz,g->pre_db,g->pre_q,sr);
+        fx_biquad_peak(&amp->guitar_post_focus,g->post_hz,g->post_db,g->post_q,sr);
+        fx_biquad_highshelf(&amp->guitar_bright,g->bright_hz,g->bright_db,sr);
     }
     amp->voicing_sr = sr;
 }
@@ -681,11 +821,18 @@ static inline float process_bass_sample(fx_amp_state_t *amp, float in,
 
 /* ── Process ──────────────────────────────────────────────────── */
 
+static inline float guitar_tone(fx_amp_state_t *amp,float x,tone_stack_topology_t topology) {
+    if(topology==TONE_STACK_FENDER_TMB||topology==TONE_STACK_MARSHALL_TMB)
+        return tone_stack_3rd_process(&amp->tone_stack,x);
+    x=fx_biquad_process(&amp->tone_low,x);
+    if(topology==TONE_STACK_VOX_CUT) x=fx_biquad_process(&amp->tone_mid,x);
+    return fx_biquad_process(&amp->tone_high,x);
+}
 void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
     const amp_model_config_t *cfg = &amp_configs[amp->type];
     const amp_voicing_t *voice = &voicing[amp->type];
-    const int use_tmb = cfg->tone_topology == TONE_STACK_FENDER_TMB ||
-                        cfg->tone_topology == TONE_STACK_MARSHALL_TMB;
+    const bool bass_amp = is_bass_amp(amp->type);
+    const guitar_voice_t *g = bass_amp ? NULL : &guitar_voices[amp->type];
     if (amp->voicing_sr != sr) update_voicing(amp, sr);
     if (amp->tone_sr != sr) {
         /* Start a new instance directly at its requested settings; the
@@ -698,11 +845,8 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
     const int control_interval = (int)fmaxf(1.0f, sr * 0.0005f);
     const float power_attack = expf(-1.0f / (0.002f * sr));
     const float power_release = expf(-1.0f / (0.050f * sr));
-    const float sag_attack = expf(-1.0f / (0.010f * sr));
-    const float sag_release = expf(-1.0f / (0.200f * sr));
-    const float recovery = use_tmb ? 3.8f : 1.3f;
-    const bool bass_amp = is_bass_amp(amp->type);
-    const bool cascaded_drive = cfg->num_stages >= 3 || cfg->shaper == waveshape_high_gain;
+    const float sag_attack = expf(-1.0f / ((g ? g->sag_attack_ms*.001f : .010f) * sr));
+    const float sag_release = expf(-1.0f / ((g ? g->sag_release_ms*.001f : .200f) * sr));
 
     for (int i = 0; i < n; ++i) {
         /* Smooth at the actual processing rate, independent of host blocks.
@@ -725,39 +869,26 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
         const float gain = p[FX_AMP_PARAM_GAIN];
         const float master = p[FX_AMP_PARAM_MASTER];
         const float volume = p[FX_AMP_PARAM_VOLUME];
-        float x = buf[i];
-
-        /* The gain control primarily drives the first stage; later stages
-         * have fixed interstage attenuation and a smaller gain adjustment.
-         * The old law multiplied the full 0.16..1 drive in EVERY stage:
-         * four stages meant a 64 dB small-signal gain sweep and excessive
-         * saturation in the recovery stages. For four-stage amps the
-         * revised law spans about 38 dB, with deliberately lower net gains
-         * after the first stage. Preserve the two-stage clean voicings.
-         * This is fixed gain staging, not an AGC/noise gate. */
-        const float first_drive = cascaded_drive ? 0.10f + 0.90f * gain * gain
-                                                : 0.16f + 0.84f * gain * gain;
-        const float later_drive = cascaded_drive ? 0.50f + 0.50f * gain : first_drive;
-        for (int s = 0; s < cfg->num_stages; ++s) {
-            x = onepole_hp(x, &amp->coupling_state[s], amp->coupling_alpha[s]);
-            const float stage_gain = cfg->stage_gains[s] * (s == 0 ? first_drive : later_drive);
-            x = cfg->shaper(x * stage_gain);
-            x = onepole_hp(x, &amp->dc_block_z1[s], amp->dc_alpha);
-            x = onepole_lp(x, &amp->stage_lp_state[s], amp->stage_lp_alpha[s]);
+        /* Guitar DI reference pad (~6–7 dB). No AGC, no hard input clip.
+         * Stages still respond to picking dynamics. */
+        float x=fx_biquad_process(&amp->guitar_pre_focus,buf[i]*g->input_pad);
+        const float bright=fx_biquad_process(&amp->guitar_bright,x);
+        x+=(bright-x)*(1.0f-gain);
+        const float first_drive=g->first_floor+(1.0f-g->first_floor)*gain*gain;
+        const float later_drive=g->later_floor+(1.0f-g->later_floor)*gain;
+        for(int s=0;s<cfg->num_stages;++s) {
+            const guitar_stage_t *stage=&g->stages[s];
+            x=onepole_hp(x,&amp->coupling_state[s],amp->coupling_alpha[s]);
+            x=guitar_shape(x*cfg->stage_gains[s]*(s==0?first_drive:later_drive),
+                           stage->knee,stage->bias,amp->stage_idle[s],amp->stage_slope[s],stage->shape);
+            x=onepole_hp(x,&amp->dc_block_z1[s],amp->dc_alpha);
+            x=onepole_lp(x,&amp->stage_lp_state[s],amp->stage_lp_alpha[s]);
+            if(s==g->tone_after) x=guitar_tone(amp,x,cfg->tone_topology);
         }
-
-        if (use_tmb) {
-            x = tone_stack_3rd_process(&amp->tone_stack, x);
-        } else if (cfg->tone_topology == TONE_STACK_VOX_CUT) {
-            x = fx_biquad_process(&amp->tone_low, x);
-            x = fx_biquad_process(&amp->tone_mid, x);
-            x = fx_biquad_process(&amp->tone_high, x);
-            x = fx_biquad_process(&amp->tone_simple, x);
-        } else {
-            x = fx_biquad_process(&amp->tone_low, x);
-            x = fx_biquad_process(&amp->tone_high, x);
-        }
-        x = fx_biquad_process(&amp->presence_filter, x);
+        if(cfg->tone_topology==TONE_STACK_VOX_CUT)
+            x=fx_biquad_process(&amp->tone_simple,x);
+        x=fx_biquad_process(&amp->guitar_post_focus,x);
+        x=fx_biquad_process(&amp->presence_filter,x);
 
         if (amp->type == FX_AMP_ECLIPSE_DRONE) {
             const float fb = p[FX_AMP_PARAM_FEEDBACK];
@@ -769,7 +900,7 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
          * multiplying its output. Volume remains the post-power output trim.
          * This is a reduced virtual-analog model, not an output transformer
          * or complete negative-feedback circuit simulation. */
-        x *= recovery * voice->power_drive * master * (0.5f + 1.5f * master);
+        x *= g->recovery * voice->power_drive * master * (0.5f + 1.5f * master);
         const float abs_x = fabsf(x);
         const float env_coeff = abs_x > amp->power_envelope ? power_attack : power_release;
         amp->power_envelope = env_coeff * amp->power_envelope + (1.0f - env_coeff) * abs_x;
@@ -778,11 +909,12 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
             x *= sqrtf(threshold / amp->power_envelope);
 
         float target_voltage = 1.0f - fminf(amp->power_envelope, 1.5f) *
-            p[FX_AMP_PARAM_SAG] * 0.5f;
+            p[FX_AMP_PARAM_SAG] * g->sag_scale * 0.5f;
         target_voltage = fminf(1.0f, fmaxf(0.3f, target_voltage));
         const float sag_coeff = target_voltage < amp->sag_voltage ? sag_attack : sag_release;
         amp->sag_voltage = sag_coeff * amp->sag_voltage + (1.0f - sag_coeff) * target_voltage;
-        x = tanhf(x * amp->sag_voltage);
+        x = guitar_shape(x * amp->sag_voltage / g->power_knee, 1.0f, 0.0f,
+                         0.0f, 1.0f, g->power_shape);
         x = onepole_hp(x, &amp->power_dc_state, amp->dc_alpha);
         x = onepole_lp(x, &amp->power_lp_state, amp->power_lp_alpha);
         /* Fixed post-power calibration leaves headroom for cabinet IRs and
