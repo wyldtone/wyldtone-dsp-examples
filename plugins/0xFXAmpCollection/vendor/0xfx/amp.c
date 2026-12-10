@@ -129,7 +129,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * More midrange than Fender, warmer top, classic rock voicing */
     [FX_AMP_BRIT_CRUNCH] = {
         .num_stages = 3,
-        .stage_gains = { 4.0f, 3.0f, 2.5f, 0 },
+        .stage_gains = { 4.0f, 2.5f, 1.6f, 0 },
         .shaper = waveshape_asym,
         .tone_topology = TONE_STACK_MARSHALL_TMB,
         .tmb = {
@@ -149,7 +149,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * 4 gain stages (V1A, V1B, V2A, V2B), hard clipping. */
     [FX_AMP_SOUTHWEST_LEAD] = {
         .num_stages = 4,
-        .stage_gains = { 5.0f, 4.0f, 3.5f, 3.0f },
+        .stage_gains = { 5.0f, 2.7f, 2.3f, 1.7f },
         .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_FENDER_TMB,
         .tmb = {
@@ -197,7 +197,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * Extra gain stages before tone stack for saturated character */
     [FX_AMP_MERIDIAN_HIGH_GAIN] = {
         .num_stages = 4,
-        .stage_gains = { 6.0f, 5.0f, 4.5f, 4.0f },
+        .stage_gains = { 6.0f, 3.0f, 2.5f, 1.9f },
         .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_FENDER_TMB,
         .tmb = {
@@ -215,7 +215,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * EL34 power section, warm and authoritative */
     [FX_AMP_CITRUS_ROAR] = {
         .num_stages = 3,
-        .stage_gains = { 4.5f, 3.5f, 3.0f, 0 },
+        .stage_gains = { 4.5f, 2.6f, 1.8f, 0 },
         .shaper = waveshape_tanh,
         .tone_topology = TONE_STACK_MARSHALL_TMB,
         .tmb = {
@@ -248,7 +248,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * Mid-forward, punchy, the sound of 80s rock */
     [FX_AMP_REGENT_800] = {
         .num_stages = 2,
-        .stage_gains = { 5.0f, 4.0f, 0, 0 },
+        .stage_gains = { 5.0f, 2.8f, 0, 0 },
         .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_MARSHALL_TMB,
         .tmb = {
@@ -316,7 +316,7 @@ static const amp_model_config_t amp_configs[FX_AMP_COUNT] = {
      * 2x 6L6GC power tubes, 40W. TMB tone stack. */
     [FX_AMP_EMERALD_DELUXE] = {
         .num_stages = 3,
-        .stage_gains = { 3.5f, 4.0f, 2.0f, 0 },
+        .stage_gains = { 3.5f, 2.8f, 1.6f, 0 },
         .shaper = waveshape_high_gain,
         .tone_topology = TONE_STACK_FENDER_TMB,
         .tmb = {
@@ -702,6 +702,7 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
     const float sag_release = expf(-1.0f / (0.200f * sr));
     const float recovery = use_tmb ? 3.8f : 1.3f;
     const bool bass_amp = is_bass_amp(amp->type);
+    const bool cascaded_drive = cfg->num_stages >= 3 || cfg->shaper == waveshape_high_gain;
 
     for (int i = 0; i < n; ++i) {
         /* Smooth at the actual processing rate, independent of host blocks.
@@ -726,12 +727,20 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
         const float volume = p[FX_AMP_PARAM_VOLUME];
         float x = buf[i];
 
-        /* Progressive drive. Keep clean models usable at guitar DI levels
-         * and give high-gain models a broad clean-to-saturated range. */
-        const float drive = 0.16f + 0.84f * gain * gain;
+        /* The gain control primarily drives the first stage; later stages
+         * have fixed interstage attenuation and a smaller gain adjustment.
+         * The old law multiplied the full 0.16..1 drive in EVERY stage:
+         * four stages meant a 64 dB small-signal gain sweep and excessive
+         * saturation in the recovery stages. For four-stage amps the
+         * revised law spans about 38 dB, with deliberately lower net gains
+         * after the first stage. Preserve the two-stage clean voicings.
+         * This is fixed gain staging, not an AGC/noise gate. */
+        const float first_drive = cascaded_drive ? 0.10f + 0.90f * gain * gain
+                                                : 0.16f + 0.84f * gain * gain;
+        const float later_drive = cascaded_drive ? 0.50f + 0.50f * gain : first_drive;
         for (int s = 0; s < cfg->num_stages; ++s) {
             x = onepole_hp(x, &amp->coupling_state[s], amp->coupling_alpha[s]);
-            const float stage_gain = cfg->stage_gains[s] * drive;
+            const float stage_gain = cfg->stage_gains[s] * (s == 0 ? first_drive : later_drive);
             x = cfg->shaper(x * stage_gain);
             x = onepole_hp(x, &amp->dc_block_z1[s], amp->dc_alpha);
             x = onepole_lp(x, &amp->stage_lp_state[s], amp->stage_lp_alpha[s]);
@@ -776,7 +785,13 @@ void fx_amp_process(fx_amp_state_t *amp, float *buf, int n, float sr) {
         x = tanhf(x * amp->sag_voltage);
         x = onepole_hp(x, &amp->power_dc_state, amp->dc_alpha);
         x = onepole_lp(x, &amp->power_lp_state, amp->power_lp_alpha);
-        buf[i] = isfinite(x) ? x * (2.0f * volume * volume) : 0.0f;
+        /* Fixed post-power calibration leaves headroom for cabinet IRs and
+         * the host. Previously full Volume added +6 dB after tanh, so
+         * downstream converters could clip even when the amp itself was
+         * numerically stable. A linear trim is easier to set by ear.
+         * Do not add a limiter or normalize the player's dynamics.
+         * Bass voicings retain their separate calibrated output path. */
+        buf[i] = isfinite(x) ? x * (0.45f * volume) : 0.0f;
     }
 }
 

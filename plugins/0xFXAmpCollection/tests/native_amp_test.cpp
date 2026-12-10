@@ -145,6 +145,50 @@ int main() {
             }
         }
     }
+    // Verify headroom *after* the real WAP adapter and its FIR filters,
+    // where oversampling/downsampling can otherwise introduce extra peaks.
+    for (int rate : {44100, 48000, 96000}) {
+        for (int model=0;model<FX_AMP_HERITAGE_300;++model) {
+            for (int os=0;os<3;++os) {
+                plugin_init(rate, channels, frames);
+                plugin_parameter_set(0,float(model)/float(FX_AMP_COUNT-1));
+                plugin_parameter_set(1,0.0f); // Gain sweep below
+                plugin_parameter_set(2,1.0f); // Maximum Volume
+                plugin_parameter_set(8,1.0f); // Maximum Master
+                plugin_parameter_set(12,float(os)/2.0f);
+                double peak=0.0, final_energy=0.0;
+                int final_count=0;
+                const int passes=128;
+                for (int pass=0;pass<passes;++pass) {
+                    plugin_parameter_set(1,std::min(1.0f,1.5f*pass/passes));
+                    for (int f=0;f<frames;++f) {
+                        const double t=double(pass*frames+f)/rate;
+                        const float env=float(0.25+0.75*std::exp(-std::fmod(t,0.2)*9.0));
+                        const float x=env*float(0.30*std::sin(2*pi*82*t)+
+                            0.22*std::sin(2*pi*123*t)+0.12*std::sin(2*pi*247*t)+
+                            0.06*std::sin(2*pi*987*t));
+                        samples[f*2]=x;
+                        samples[f*2+1]=x*0.71f;
+                    }
+                    plugin_process(plugin_buffer_ptr(),frames*channels);
+                    for (int i=0;i<frames*channels;++i) {
+                        const double v=samples[i];
+                        assert(std::isfinite(v));
+                        peak=std::max(peak,std::abs(v));
+                        if(pass>passes*3/4){final_energy+=v*v;++final_count;}
+                    }
+                }
+                const double rms=std::sqrt(final_energy/final_count);
+                if (!(peak<0.90 && rms>0.001)) {
+                    std::fprintf(stderr,"Gain sweep failed: rate=%d model=%d os=%d peak=%g rms=%g\n",rate,model,os,peak,rms);
+                    return 1;
+                }
+                if(rate==48000 && model==FX_AMP_SOUTHWEST_LEAD)
+                    std::printf("Southwest Lead full Gain / Master / Volume at %dx: peak %.4f, final RMS %.4f\n",
+                        1<<os,peak,rms);
+            }
+        }
+    }
     std::puts("Amp Collection: native all-model smoke test passed");
     return 0;
 }

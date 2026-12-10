@@ -168,6 +168,53 @@ int main() {
         assert(treble_boost.fundamental > treble_cut.fundamental*2);
     }
 
+    // The reported guitar problem occurred while sweeping Gain to 100%.
+    // Exercise realistic polyphonic, decaying transients and a very hot
+    // input instead of only a steady high-frequency sine. Check output
+    // headroom and continuous sound with max Master and Volume, with no
+    // downstream IR/gain. All guitar voicings must remain safe.
+    for (float rate : {44100.0f, 48000.0f, 192000.0f}) {
+        for (int m=0;m<FX_AMP_HERITAGE_300;++m) {
+            fx_amp_state_t amp;
+            fx_amp_init(&amp, static_cast<fx_amp_type_t>(m));
+            amp.params[FX_AMP_PARAM_MASTER]=1.0f;
+            amp.params[FX_AMP_PARAM_VOLUME]=1.0f;
+            constexpr int n=127;
+            float buf[n];
+            double peak=0.0, early=0.0, late=0.0, last=0.0, largest_step=0.0;
+            int early_n=0, late_n=0;
+            const int blocks=int(rate*2.0/n);
+            for (int b=0;b<blocks;++b) {
+                amp.params[FX_AMP_PARAM_GAIN]=std::min(1.0f, 1.5f*b/blocks);
+                for (int i=0;i<n;++i) {
+                    const double t=double(b*n+i)/rate;
+                    // Repeated pick attacks and ringing fifths; no silence
+                    // inserted by the test. Last third remains full gain.
+                    const double env=0.22+0.78*std::exp(-std::fmod(t,0.2)*9.0);
+                    buf[i]=float(env*(0.30*std::sin(2*pi*82*t)
+                         +0.22*std::sin(2*pi*123*t)
+                         +0.12*std::sin(2*pi*247*t)
+                         +0.06*std::sin(2*pi*987*t)));
+                }
+                fx_amp_process(&amp,buf,n,rate);
+                for (float v : buf) {
+                    assert(std::isfinite(v));
+                    peak=std::max(peak,double(std::abs(v)));
+                    largest_step=std::max(largest_step,std::abs(v-last));
+                    last=v;
+                    if (b>blocks/8&&b<blocks/4) {early+=v*v; ++early_n;}
+                    if (b>blocks*3/4) {late+=v*v; ++late_n;}
+                }
+            }
+            const double early_rms=std::sqrt(early/early_n), late_rms=std::sqrt(late/late_n);
+            std::printf("Guitar gain sweep %s %.0f Hz: peak %.3f, low %.5f, full %.5f, max step %.3f\n",
+                fx_amp_get_type_name(static_cast<fx_amp_type_t>(m)),rate,peak,early_rms,late_rms,largest_step);
+            assert(peak<0.90);
+            assert(late_rms>0.001 && late_rms>early_rms*0.6);
+            assert(largest_step<0.80);
+        }
+    }
+
     // All voicings, extreme control movement, high internal sample rates,
     // silence recovery. Test continuous blocks with changing tone controls.
     for (float rate : {44100.0f, 192000.0f, 768000.0f}) {

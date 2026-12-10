@@ -103,6 +103,33 @@ The stable plugin ID and parameter IDs/indexes remain unchanged, but version
 0.1.0 in exact-version presets or publish it as an Essentials update until
 listening and performance acceptance. Existing 1x default is retained.
 
+## Guitar gain-sweep correction
+
+Listening feedback on Southwest Lead exposed a steep rise in level at the
+top of the Gain range. The supplied 32-bit float rig recording peaked at
+about +7.7 dBFS; this is a full-scale overrun, not proof of clipping inside
+the amp itself, since external cabinet/output gain can contribute.
+
+The multi-stage guitar voicings now use a more progressive first-stage
+gain law with a smaller subsequent-stage adjustment and fixed interstage
+attenuation. Southwest Lead, Meridian High Gain, British Crunch, Citrus
+Roar, Regent 800 and Emerald Ratrod Deluxe have lower net recovery-stage
+gains. Four-stage small-signal knob range is reduced from ~64 to ~38 dB
+(before the nonlinearity and filters). The other clean two-stage preamp
+voicings retain their drive law. Guitar Volume is now a linear, calibrated
+post-power trim (maximum multiplier 0.45 instead of 2.0), leaving more
+headroom rather than introducing an automatic limiter. Expect a lower
+maximum output level; match loudness for comparisons. The bass path is
+unchanged.
+
+The tests exercise hot guitar-like multi-tone signals across a continuous
+Gain sweep with Master and Volume at maximum, checking sustained output,
+peak headroom and abrupt sample jumps. The actual adapter is tested after
+FIR downsampling at every oversampling mode. These synthetic tests do not
+prove the original DI sounds good; repeat the reported listening test with
+the same input and settings. External cabinet IRs, host gain or later
+effects can still exceed full scale.
+
 ## Original Wyldtone bass voicings
 
 These are deliberately different DSP paths, not renamed guitar amps or
