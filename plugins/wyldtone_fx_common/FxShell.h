@@ -14,6 +14,10 @@ struct ParameterSpec {
     float max;
     float initial;
     float step;
+    // Optional discrete choices; old seven-field aggregate initializers
+    // retain their original continuous parameter behavior.
+    const char* const* choices = nullptr;
+    int32_t choice_count = 0;
 };
 
 inline float clamp(float x, float low, float high) {
