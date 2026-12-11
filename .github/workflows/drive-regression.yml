@@ -1,0 +1,20 @@
+name: Drive and Distortion native regression
+on:
+  pull_request:
+    paths:
+      - plugins/WarmDrive/**
+      - plugins/ModernDistortion/**
+      - plugins/wyldtone_fx_common/**
+      - plugins/0xFXAmpCollection/oversampling.h
+      - .github/workflows/drive-regression.yml
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-drive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run both drive effects against their native ABI
+        run: sh plugins/wyldtone_fx_common/tests/run-drive-native.sh
