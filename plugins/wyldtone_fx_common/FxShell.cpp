@@ -54,7 +54,15 @@ float plugin_parameter_min(int32_t i) { const auto* p=spec(i); return p?p->min:0
 float plugin_parameter_max(int32_t i) { const auto* p=spec(i); return p?p->max:0; }
 float plugin_parameter_default(int32_t i) { const auto* p=spec(i); return p?p->initial:0; }
 float plugin_parameter_step(int32_t i) { const auto* p=spec(i); return p?p->step:0; }
-int32_t plugin_parameter_flags(int32_t i) { return spec(i)?0x01:0; }
+int32_t plugin_parameter_flags(int32_t i) {
+    const auto* p = spec(i);
+    return p ? (p->choice_count > 1 ? 0x09 : 0x01) : 0;
+}
+WASM_PLUGIN_EXPORT int32_t plugin_parameter_choice(int32_t i, int32_t choice, int32_t ptr, int32_t size) {
+    const auto* p = spec(i);
+    return p && p->choices && choice >= 0 && choice < p->choice_count
+        ? copy_text(p->choices[choice], ptr, size) : 0;
+}
 float plugin_parameter_get(int32_t i) {
     const auto* p=spec(i);
     return p && p->max>p->min ?
@@ -63,7 +71,10 @@ float plugin_parameter_get(int32_t i) {
 void plugin_parameter_set(int32_t i, float normalized) {
     const auto* p=spec(i);
     if(!p) return;
-    const float v=p->min+(p->max-p->min)*wyldfx::clamp(normalized,0,1);
+    float normalized_value=wyldfx::clamp(normalized,0,1);
+    if(p->choice_count>1)
+        normalized_value=std::round(normalized_value*(p->choice_count-1))/(p->choice_count-1);
+    const float v=p->min+(p->max-p->min)*normalized_value;
     if(values[i]!=v) {
         values[i]=v;
         pending.fetch_or(0x01, std::memory_order_release);
